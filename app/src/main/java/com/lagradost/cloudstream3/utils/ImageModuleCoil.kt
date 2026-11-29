@@ -327,11 +327,6 @@ object ImageLoader {
 
         val isAlreadyCachedSafe = OnDeviceNsfwClassifier.isCachedSafe(imageKey, context)
         val needsInspection = (!isAdultAllowed || shouldCensor) && !isAlreadyCachedSafe
-        if (needsInspection) {
-            try { this.dispose() } catch (_: Throwable) {}
-            val defaultCover = ContextCompat.getDrawable(context, R.drawable.default_cover)
-            this.setImageDrawable(defaultCover)
-        }
 
         val tier = DeviceProfile.tier(context)
         val isPotato = DeviceProfile.isUltraPotato(context)
@@ -345,7 +340,13 @@ object ImageLoader {
             this.precision(Precision.INEXACT)
             val lp = this@loadImageInternal.layoutParams
             if (this@loadImageInternal.width <= 0 && (lp == null || lp.width <= 0)) {
-                this.size(480, 640)
+                val baseW = com.lagradost.cloudstream3.ui.home.HomeChildItemAdapter.minPosterSize.coerceAtLeast(114)
+                val baseH = com.lagradost.cloudstream3.ui.home.HomeChildItemAdapter.maxPosterSize.coerceAtLeast(180)
+                if (tier == DeviceTier.LOW || isPotato) {
+                    this.size(baseW.coerceAtMost(240), baseH.coerceAtMost(360))
+                } else {
+                    this.size(baseW.coerceAtMost(480), baseH.coerceAtMost(640))
+                }
             }
             if (config.useRgb565) {
                 this.bitmapConfig(Bitmap.Config.RGB_565)

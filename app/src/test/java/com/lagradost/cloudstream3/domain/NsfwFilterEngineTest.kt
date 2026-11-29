@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.domain.engine.NsfwFilterEngine
 import com.lagradost.cloudstream3.domain.engine.NsfwFilterLevel
+import com.lagradost.cloudstream3.domain.engine.OnDeviceNsfwClassifier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -451,6 +452,37 @@ class NsfwFilterEngineTest {
         assertTrue(NsfwFilterEngine.isNsfw(spoofedPosterItem, NsfwFilterLevel.LOW))
 
         assertTrue(NsfwFilterEngine.isNsfwText("Attack on Titan", "https://site.to/watch", "Action, Hentai, Fantasy", NsfwFilterLevel.LOW))
+    }
+
+    @Test
+    fun `test visual scoring blocks hentai and sexy posters cleanly while protecting safe posters`() {
+        // Genuine safe movie/anime poster -> safe across all modes
+        val safeAnime = OnDeviceNsfwClassifier.computeVisualNsfwScore(
+            pDrawings = 0.90f, pHentai = 0.02f, pNeutral = 0.05f, pPorn = 0.01f, pSexy = 0.02f, bodySkinRatio = 0.08f
+        )
+        assertTrue("Safe anime poster ($safeAnime) must pass Extreme", safeAnime < 0.10f)
+
+        // Illustrated hentai split with drawings -> must block in Moderate (<= 0.20)
+        val illustratedHentai = OnDeviceNsfwClassifier.computeVisualNsfwScore(
+            pDrawings = 0.78f, pHentai = 0.13f, pNeutral = 0.03f, pPorn = 0.02f, pSexy = 0.04f, bodySkinRatio = 0.18f
+        )
+        assertTrue("Illustrated hentai ($illustratedHentai) must block in Moderate (>=0.20)", illustratedHentai >= 0.20f)
+
+        // Sexy/provocative poster -> must block in Moderate (<= 0.20)
+        val sexyPoster = OnDeviceNsfwClassifier.computeVisualNsfwScore(
+            pDrawings = 0.04f, pHentai = 0.02f, pNeutral = 0.76f, pPorn = 0.02f, pSexy = 0.16f, bodySkinRatio = 0.25f
+        )
+        assertTrue("Sexy poster ($sexyPoster) must block in Moderate (>=0.20)", sexyPoster >= 0.20f)
+
+        // Overt sexy/near-nude poster -> must block even in Low (0.40)
+        val overtSexy = OnDeviceNsfwClassifier.computeVisualNsfwScore(
+            pDrawings = 0.02f, pHentai = 0.02f, pNeutral = 0.25f, pPorn = 0.05f, pSexy = 0.66f, bodySkinRatio = 0.48f
+        )
+        assertTrue("Overt sexy poster ($overtSexy) must block in Low (>=0.40)", overtSexy >= 0.40f)
+
+        // Compound sexy stems & hen-tai variants
+        assertTrue(NsfwFilterEngine.isNsfwText("SexyAnime Queens", "https://site.to/watch", null, NsfwFilterLevel.MODERATE))
+        assertTrue(NsfwFilterEngine.isNsfwText("Special Hen-Tai Episode", "https://site.to/watch", null, NsfwFilterLevel.LOW))
     }
 }
 

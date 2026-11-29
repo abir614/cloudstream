@@ -76,7 +76,6 @@ open class ParentItemAdapter(
         val current = NsfwFilterEngine.configVersion.value
         if (boundFilterVersion != current) {
             boundFilterVersion = current
-            notifyDataSetChanged()
             return true
         }
         return false
@@ -116,6 +115,7 @@ open class ParentItemAdapter(
         if (binding !is HomepageParentBinding) return
         val info = item.list
         binding.apply {
+            val ctx = holder.itemView.context
             if (homeChildRecyclerview.layoutManager !is com.lagradost.cloudstream3.ui.result.LinearListLayout) {
                 homeChildRecyclerview.setLinearListLayout(
                     isHorizontal = true,
@@ -123,16 +123,23 @@ open class ParentItemAdapter(
                     nextRight = endFocus,
                 )
             }
+            (homeChildRecyclerview.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = true
+            val resolvedUpId = homeChildRecyclerview.nextFocusUpId.let { raw ->
+                if (isLayout(TV) && raw == R.id.home_child_more_info) null else raw
+            }
 
             val currentAdapter = homeChildRecyclerview.adapter as? HomeChildItemAdapter
             if (currentAdapter == null) {
                 homeChildRecyclerview.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
                 homeChildRecyclerview.setHasFixedSize(true)
-                homeChildRecyclerview.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(holder.itemView.context))
+                homeChildRecyclerview.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(ctx))
+                if (DeviceProfile.isLowEnd(ctx) || isLayout(TV)) {
+                    homeChildRecyclerview.itemAnimator = null
+                }
                 homeChildRecyclerview.adapter = HomeChildItemAdapter(
                     id = id + position + 100,
                     clickCallback = clickCallback,
-                    nextFocusUp = homeChildRecyclerview.nextFocusUpId,
+                    nextFocusUp = resolvedUpId,
                     nextFocusDown = homeChildRecyclerview.nextFocusDownId,
                 ).apply {
                     isHorizontal = info.isHorizontalImages
@@ -144,7 +151,7 @@ open class ParentItemAdapter(
                     isHorizontal = info.isHorizontalImages
                     hasNext = item.hasNext
                     this.clickCallback = this@ParentItemAdapter.clickCallback
-                    nextFocusUp = homeChildRecyclerview.nextFocusUpId
+                    nextFocusUp = resolvedUpId
                     nextFocusDown = homeChildRecyclerview.nextFocusDownId
                     submitList(item.list.list)
                 }

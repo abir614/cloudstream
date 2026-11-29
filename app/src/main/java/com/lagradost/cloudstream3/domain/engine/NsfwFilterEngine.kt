@@ -84,11 +84,15 @@ object NsfwFilterEngine {
     @Volatile
     private var cachedThresholdLow: Float? = null
 
+    // Lock-free URL classification cache keyed by "${level.ordinal}|$url" to skip repeated regex/JNI scans during scrolling
+    private val urlNsfwCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>(256)
+
     fun onFilterConfigChanged() {
         cachedFilterLevel = null
         cachedThresholdExtreme = null
         cachedThresholdModerate = null
         cachedThresholdLow = null
+        urlNsfwCache.clear()
         AppContextUtils.resetNsfwPreferenceCache()
         // Preserve raw continuous [0.0 - 1.0] visual scores in memory and disk cache.
         // Sensitivity thresholding takes effect dynamically at query time without expensive re-inference!
@@ -509,7 +513,7 @@ object NsfwFilterEngine {
 
     private val HARDCORE_KEYWORDS = hashSetOf(
         "xxx", "porn", "porno", "pornography", "nsfw", "jav", "r18", "r-18", "r18+", "+18", "18+", "18plus",
-        "over18", "18only", "adult", "erotica", "erotic", "hentai", "hanime", "chikan", "paizuri", "nakadashi",
+        "over18", "18only", "adult", "erotica", "erotic", "hentai", "hen-tai", "hanime", "h-anime", "chikan", "paizuri", "nakadashi",
         "shibari", "bukkake", "creampie", "blowjob", "gangbang", "deepthroat", "swinger", "cuckold", "masturbation",
         "incest", "uncensored", "decensored", "nude", "nudity", "naked", "topless", "fella", "cunnilingus",
         "pegging", "stepmom", "stepmother", "stepsister", "stepdaughter", "stepson", "stepbrother", "taboo",
@@ -530,7 +534,7 @@ object NsfwFilterEngine {
         "softcore", "hardcore", "gravure", "lingerie", "cleavage", "oppai", "boob", "boobs", "breast",
         "breasts", "busty", "milf", "thong", "panties", "panty", "fetish", "bdsm", "bondage", "sadism",
         "masochism", "dxd", "shinmai", "valkyrie", "interspecies", "chijo", "seduce", "seduction",
-        "submissive", "dominant", "virgin", "eromanga"
+        "submissive", "dominant", "virgin", "eromanga", "sexiest", "buxom", "gelbooru", "sankaku"
     )
 
     private val EXTREME_KEYWORDS = hashSetOf(
@@ -552,7 +556,7 @@ object NsfwFilterEngine {
     )
 
     private val HARDCORE_STEMS = arrayOf(
-        "hentai", "hanime", "porn", "porno", "xxx", "+18", "18+", "eroti", "bukkake",
+        "hentai", "hen-tai", "hanime", "h-anime", "porn", "porno", "xxx", "+18", "18+", "eroti", "bukkake",
         "nakadashi", "paizuri", "chikan", "shibari", "creampie", "blowjob", "deepthroat", "swinger",
         "cuckold", "cunnilingus", "pegging", "gangbang", "incest", "stepmom", "stepmother",
         "stepsister", "stepdaughter", "stepson", "stepbrother", "nude", "nudity", "topless",
@@ -566,8 +570,8 @@ object NsfwFilterEngine {
 
     private val SUGGESTIVE_STEMS = arrayOf(
         "ecchi", "ero-anime", "eroanime", "eroge", "ahegao", "doujin", "futanari", "netorare",
-        "smut", "lewd", "oppai", "boob", "busty", "lingerie", "milf", "thong", "panty", "panties",
-        "fetish", "bdsm", "bondage", "sensual", "chijo", "eromanga", "dxd"
+        "smut", "lewd", "sexy", "sexiest", "buxom", "oppai", "boob", "busty", "lingerie", "milf", "thong", "panty", "panties",
+        "fetish", "bdsm", "bondage", "sensual", "chijo", "eromanga", "dxd", "gelbooru", "sankaku"
     )
 
     private val EXTREME_STEMS = arrayOf(
@@ -783,10 +787,18 @@ object NsfwFilterEngine {
     }
 
     /**
-     * URL classification helper.
+     * URL classification helper with bounded O(1) lookup cache for hot RecyclerView scrolling paths.
      */
     fun isNsfwUrl(url: String, level: NsfwFilterLevel = getFilterLevel()): Boolean {
-        return isNsfwText("", url, null, level)
+        if (url.isBlank()) return false
+        val cacheKey = "${level.ordinal}|$url"
+        urlNsfwCache[cacheKey]?.let { return it }
+        val result = isNsfwText("", url, null, level)
+        if (urlNsfwCache.size >= 1024) {
+            urlNsfwCache.clear()
+        }
+        urlNsfwCache[cacheKey] = result
+        return result
     }
 
     /**

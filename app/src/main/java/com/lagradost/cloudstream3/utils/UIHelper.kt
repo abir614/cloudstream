@@ -804,6 +804,14 @@ object UIHelper {
             }
         }
 
+        if (lowEndGpu) {
+            this.animate().cancel()
+            this.scaleX = targetScale
+            this.scaleY = targetScale
+            this.translationZ = 0f
+            return
+        }
+
         this.animate()
             .scaleX(targetScale)
             .scaleY(targetScale)

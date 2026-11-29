@@ -112,7 +112,14 @@ open class LinearListLayout(context: Context?) :
                 (focused.layoutManager as? LinearListLayout)?.let { focusedLayoutManager ->
                     val firstPosition = focusedLayoutManager.findFirstVisibleItemPosition()
                     val firstView = focusedLayoutManager.findViewByPosition(firstPosition)
-                    firstView
+                    if (firstView != null && firstView.isFocusable && firstView.isShown) {
+                        firstView
+                    } else {
+                        (0 until focusedLayoutManager.childCount)
+                            .asSequence()
+                            .mapNotNull { focusedLayoutManager.getChildAt(it) }
+                            .firstOrNull { it.isFocusable && it.isShown } ?: firstView
+                    }
                 } ?: focused
             }
 
@@ -136,12 +143,6 @@ open class LinearListLayout(context: Context?) :
             }
 
             if (direction == View.FOCUS_DOWN || direction == View.FOCUS_UP) {
-                // This scrolls the recyclerview before doing focus search, which
-                // allows the focus search to work better.
-
-                // Without this the recyclerview focus location on the screen
-                // would change when scrolling between recyclerviews.
-                (focused.parent as? RecyclerView)?.focusSearch(direction)
                 return null
             }
             var ret = if (direction == View.FOCUS_RIGHT) 1 else -1
@@ -165,7 +166,6 @@ open class LinearListLayout(context: Context?) :
             }
 
             if (direction == View.FOCUS_RIGHT || direction == View.FOCUS_LEFT) {
-                (focused.parent as? RecyclerView)?.focusSearch(direction)
                 return null
             }
 
@@ -174,24 +174,32 @@ open class LinearListLayout(context: Context?) :
 
         try {
             val position = getPosition(getCorrectParent(focused)) ?: return null
-            val lookFor = dir + position
+            var lookFor = dir + position
 
-            // if out of bounds then refocus as specified
+            // Skip any hidden/unfocusable filtered cards along the movement axis
+            while (lookFor in 0 until itemCount) {
+                val candidate = getViewFromPos(lookFor)
+                if (candidate == null) {
+                    scrollToPosition(lookFor)
+                    return null
+                }
+                if (candidate.isFocusable && candidate.isShown) {
+                    return candidate
+                }
+                lookFor += dir
+            }
+
+            // Reached end or start of focusable cards -> redirect per configured edge focus
             return if (lookFor >= itemCount) {
                 getNextDirection(
                     focused,
                     if (orientation == HORIZONTAL) FocusDirection.End else FocusDirection.Down
                 )
-            } else if (lookFor < 0) {
+            } else {
                 getNextDirection(
                     focused,
                     if (orientation == HORIZONTAL) FocusDirection.Start else FocusDirection.Up
                 )
-            } else {
-                getViewFromPos(lookFor) ?: run {
-                    scrollToPosition(lookFor)
-                    null
-                }
             }
         } catch (e: Exception) {
             logError(e)

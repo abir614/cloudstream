@@ -19,32 +19,70 @@ class GrdLayoutManager(val context: Context, spanCount: Int) :
     ): View? {
         return try {
             val fromPos = getPosition(focused)
-            val nextPos = getNextViewPos(fromPos, focusDirection)
+            val nextPos = getNextViewPos(fromPos, focusDirection) ?: return null
             findViewByPosition(nextPos)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
 
-    // Allows moving right and left with focus https://gist.github.com/vganin/8930b41f55820ec49e4d
+    // Allows moving cleanly between grid cards while returning null on outer borders
+    // so Android FocusFinder / nextFocus* can escape rows with <= spanCount (e.g. <= 6 cards on TV).
     override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
         return try {
             val fromPos = getPosition(focused)
-            val nextPos = getNextViewPos(fromPos, direction)
-            findViewByPosition(nextPos)
-        } catch (e: Exception) {
+            val nextPos = getNextViewPos(fromPos, direction) ?: return null
+            val candidate = findViewByPosition(nextPos) ?: return null
+            if (candidate.isFocusable && candidate.isShown) {
+                candidate
+            } else {
+                // Skip hidden/unfocusable items (e.g., filtered cards on TV) or release focus cleanly
+                findNextFocusableFrom(nextPos, direction)
+            }
+        } catch (_: Exception) {
             null
         }
     }
 
-    private fun getNextViewPos(fromPos: Int, direction: Int): Int {
+    private fun findNextFocusableFrom(startPos: Int, direction: Int): View? {
+        var pos = startPos
+        val step = calcOffsetToNextView(direction)
+        if (step == 0) return null
+        while (pos in 0 until itemCount) {
+            val candidate = findViewByPosition(pos)
+            if (candidate != null && candidate.isFocusable && candidate.isShown) {
+                return candidate
+            }
+            if (hitBorder(pos, step)) return null
+            pos += step
+        }
+        return null
+    }
+
+    private fun getNextViewPos(fromPos: Int, direction: Int): Int? {
+        val count = itemCount
+        val spans = spanCount
+        if (fromPos == RecyclerView.NO_POSITION || count <= 0 || spans <= 0) {
+            return null
+        }
         val offset = calcOffsetToNextView(direction)
+        if (offset == 0) return null
 
         if (hitBorder(fromPos, offset)) {
-            return fromPos
+            // If moving DOWN from an upper row onto a shorter partial bottom row, land on the last card
+            if (orientation == VERTICAL && offset == spans) {
+                val fromRow = fromPos / spans
+                val lastRow = (count - 1) / spans
+                if (fromRow < lastRow) {
+                    return count - 1
+                }
+            }
+            // Release focus to outer parent / FocusFinder (Nav Rail, Search bar, Tabs, Chips)
+            return null
         }
 
-        return fromPos + offset
+        val target = fromPos + offset
+        return if (target in 0 until count) target else null
     }
 
     private fun calcOffsetToNextView(direction: Int): Int {

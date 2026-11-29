@@ -142,7 +142,6 @@ open class HomeChildItemAdapter(
         val changed = boundFilterVersion != current
         if (changed) {
             boundFilterVersion = current
-            notifyDataSetChanged()
         }
         super.submitList(list, Runnable {
             if (changed) {

@@ -55,7 +55,6 @@ class SearchAdapter(
         val changed = boundFilterVersion != current
         if (changed) {
             boundFilterVersion = current
-            notifyDataSetChanged()
         }
         super.submitList(list, Runnable {
             if (changed) {
@@ -82,6 +81,17 @@ class SearchAdapter(
                 parent,
                 false
             )
+        if (com.lagradost.cloudstream3.utils.DeviceProfile.hasBrokenHardwareGpu() ||
+            com.lagradost.cloudstream3.utils.DeviceProfile.isUltraPotato(parent.context)
+        ) {
+            val card = when (layout) {
+                is SearchResultGridBinding -> layout.backgroundCard
+                is SearchResultGridExpandedBinding -> layout.backgroundCard
+                else -> null
+            }
+            card?.cardElevation = 0f
+            card?.elevation = 0f
+        }
         return ViewHolderState(layout)
     }
 

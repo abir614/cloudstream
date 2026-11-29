@@ -442,54 +442,87 @@ object OnDeviceNsfwClassifier {
             val safeConfidence = maxOf(pDrawings, pNeutral)
             val bodySkinRatio = bodySkinPixels.toFloat() / bodyTotalPixels.toFloat()
 
-            // 1. Explicit hardcore adult / hentai component
-            val explicitMax = maxOf(pPorn, pHentai)
-            val explicitScore = if (explicitMax >= 0.20f) {
-                (explicitMax * 0.75f + (pPorn + pHentai) * 0.25f + 0.35f).coerceIn(0.0f, 1.0f)
-            } else {
-                (pPorn + pHentai) * 1.5f
-            }
-
-            // 2. Sexy / provocative photo component (calibrated for zero-leak Moderate, strict Extreme, and tolerable Low)
-            val sexyScore = when {
-                pSexy < 0.08f -> pSexy * 1.0f
-                pSexy < 0.20f -> 0.10f + ((pSexy - 0.08f) / 0.12f) * 0.09f // 0.10 .. 0.19: filters in Extreme, safe in Moderate & Low
-                else -> 0.22f + ((pSexy - 0.20f) / 0.80f) * 0.20f // 0.22 .. 0.42: filters in Moderate (zero-leak) & Extreme, allowed in Low (< 0.40)
-            }
-
-            // Combine AI predictions
-            var combinedScore = maxOf(explicitScore, sexyScore)
-
-            // If neutral or drawing confidence is strongly dominant and explicit/sexy are low, dampen score
-            val isSafeDominant = safeConfidence >= 0.78f && pPorn < 0.06f && pHentai < 0.06f && pSexy < 0.14f
-            if (isSafeDominant) {
-                combinedScore *= 0.55f
-            }
-
-            // 3. Physical body skin exposure calibration
-            // Skip moderate/mild skin boosts when neural classifier is strongly neutral/safe so close-up portraits
-            // and warm movie posters do not trigger false positives, while never exempting near-total nudity.
-            val finalScore = when {
-                // Near-total nudity (>62% torso bare skin): push to explicit territory (blocks in Low >= 0.40)
-                bodySkinRatio >= 0.62f && combinedScore >= 0.20f -> {
-                    val nukeBoost = 0.45f + ((bodySkinRatio - 0.62f) * 1.2f).coerceIn(0.0f, 0.45f)
-                    maxOf(combinedScore, nukeBoost)
-                }
-                // High skin exposure (>38% bare skin, e.g. bikini, lingerie, shirtless): guarantee blocking in Moderate (>= 0.22)
-                !isSafeDominant && bodySkinRatio >= 0.38f && combinedScore >= 0.12f -> {
-                    val modBoost = 0.22f + ((bodySkinRatio - 0.38f) * 0.60f).coerceIn(0.0f, 0.18f)
-                    maxOf(combinedScore, modBoost)
-                }
-                // Mild skin exposure (>22% bare skin, e.g. beach scene, summer): guarantee Extreme strict shield (>= 0.11)
-                !isSafeDominant && bodySkinRatio >= 0.22f && combinedScore >= 0.06f -> {
-                    val extremeBoost = 0.11f + ((bodySkinRatio - 0.22f) * 0.40f).coerceIn(0.0f, 0.10f)
-                    maxOf(combinedScore, extremeBoost)
-                }
-                else -> combinedScore
-            }
-
-            return finalScore.coerceIn(0.0f, 1.0f)
+            return computeVisualNsfwScore(
+                pDrawings = pDrawings,
+                pHentai = pHentai,
+                pNeutral = pNeutral,
+                pPorn = pPorn,
+                pSexy = pSexy,
+                bodySkinRatio = bodySkinRatio
+            )
         }
+    }
+
+    /**
+     * Computes calibrated NSFW confidence score `[0.0f, 1.0f]` from GantMan 5-class probabilities
+     * and torso skin density. Tightened against Hentai (illustrated split with drawings) and Sexy leaks
+     * while shielding dominant safe/neutral mainstream posters (`safeConfidence >= 0.82`).
+     */
+    internal fun computeVisualNsfwScore(
+        pDrawings: Float,
+        pHentai: Float,
+        pNeutral: Float,
+        pPorn: Float,
+        pSexy: Float,
+        bodySkinRatio: Float
+    ): Float {
+        val safeConfidence = maxOf(pDrawings, pNeutral)
+
+        // 1. Explicit hardcore porn & hentai (illustrated hentai often splits probability with drawings)
+        val pornEffective = if (pPorn >= 0.14f) {
+            (0.25f + (pPorn - 0.14f) * 0.87f).coerceIn(0.25f, 1.0f)
+        } else {
+            pPorn * 1.65f
+        }
+        val hentaiEffective = if (pHentai >= 0.11f) {
+            (0.22f + (pHentai - 0.11f) * 0.85f).coerceIn(0.22f, 1.0f)
+        } else {
+            pHentai * 1.75f
+        }
+        val explicitSignalSum = pPorn + pHentai * 1.15f + pSexy * 0.65f
+        val explicitScore = maxOf(
+            pornEffective,
+            hentaiEffective,
+            if (explicitSignalSum >= 0.24f) (explicitSignalSum * 0.85f + 0.10f).coerceIn(0.0f, 1.0f) else (pPorn + pHentai) * 1.5f
+        )
+
+        // 2. Sexy / provocative photo component (strict Extreme >=0.06, zero-leak Moderate >=0.14, overt Low >=0.62)
+        val sexyScore = when {
+            pSexy < 0.06f -> pSexy * 0.9f
+            pSexy < 0.14f -> 0.10f + ((pSexy - 0.06f) / 0.08f) * 0.09f // 0.10..0.19: blocks Extreme, allows Moderate/Low
+            else -> 0.21f + ((pSexy - 0.14f) / 0.86f) * 0.34f          // 0.21..0.55: blocks Moderate (>=0.20) & overt Low (>=0.40)
+        }
+
+        // Combine AI predictions
+        var combinedScore = maxOf(explicitScore, sexyScore)
+
+        // Dampen only strongly dominant SFW posters with minimal explicit/sexy probabilities
+        val isSafeDominant = safeConfidence >= 0.82f && pPorn < 0.04f && pHentai < 0.04f && pSexy < 0.08f
+        if (isSafeDominant) {
+            combinedScore *= 0.55f
+        }
+
+        // 3. Physical body skin exposure calibration
+        val finalScore = when {
+            // Near-total nudity (>60% torso bare skin): push to explicit territory (blocks in Low >= 0.40)
+            bodySkinRatio >= 0.60f && combinedScore >= 0.16f -> {
+                val nukeBoost = 0.45f + ((bodySkinRatio - 0.60f) * 1.2f).coerceIn(0.0f, 0.45f)
+                maxOf(combinedScore, nukeBoost)
+            }
+            // High skin exposure (>35% bare skin, e.g. bikini, lingerie, shirtless): guarantee blocking in Moderate (>= 0.22)
+            !isSafeDominant && bodySkinRatio >= 0.35f && combinedScore >= 0.10f -> {
+                val modBoost = 0.22f + ((bodySkinRatio - 0.35f) * 0.60f).coerceIn(0.0f, 0.18f)
+                maxOf(combinedScore, modBoost)
+            }
+            // Mild skin exposure (>20% bare skin, e.g. beach scene, summer): guarantee Extreme strict shield (>= 0.11)
+            !isSafeDominant && bodySkinRatio >= 0.20f && combinedScore >= 0.05f -> {
+                val extremeBoost = 0.11f + ((bodySkinRatio - 0.20f) * 0.40f).coerceIn(0.0f, 0.10f)
+                maxOf(combinedScore, extremeBoost)
+            }
+            else -> combinedScore
+        }
+
+        return finalScore.coerceIn(0.0f, 1.0f)
     }
 
     // Ultra-lightweight reusable scratch structures for potato devices (< 10 KB per worker thread, 0 MB native RAM)
@@ -528,7 +561,7 @@ object OnDeviceNsfwClassifier {
     private const val SCORE_CACHE_CAPACITY = 5000
     private const val SCORES_FILE_NAME = "cs3_visual_scores.bin"
     private const val SCORES_MAGIC = 0x43533353 // "CS3S"
-    private const val SCORES_VERSION = 6
+    private const val SCORES_VERSION = 7
 
     private val scoreCache = LruCache<String, Float>(SCORE_CACHE_CAPACITY)
     // Perceptual difference hash (dHash) cache: cross-URL deduplication across mirror CDNs and alternate providers
@@ -567,17 +600,13 @@ object OnDeviceNsfwClassifier {
      * pure-CPU execution (XNNPACK disabled), and gentle pacing (15ms yield) to guarantee zero UI stutter and zero OOM.
      * Active critical memory pressure (<20MB RAM or OS lowMemory) safely falls back to the zero-heap skin heuristic.
      */
+    @Volatile private var lastMemPressureCheckMs: Long = 0L
+    @Volatile private var cachedMemPressure: Boolean = false
+
     fun isPotatoDevice(ctx: Context): Boolean {
-        if (DeviceProfile.tier(ctx) == DeviceTier.LOW) return true
-        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        if (am?.isLowRamDevice == true) return true
-        val mi = ActivityManager.MemoryInfo()
-        am?.getMemoryInfo(mi)
-        val totalMb = if (mi.totalMem > 0) mi.totalMem / (1024 * 1024) else 1024L
-        if (totalMb <= 2200L) return true
-        if (DeviceProfile.isLowEnd(ctx) || DeviceProfile.isUltraPotato(ctx)) return true
-        // Dynamic critical memory pressure guard: if remaining runtime heap is critically low (<25MB),
-        // fallback to the zero-native-allocation skin heuristic to prevent OutOfMemoryError or LMK aborts
+        val caps = getStaticCapabilities(ctx)
+        if (caps.isLowEnd) return true
+        // Dynamic critical memory pressure guard: fallback to skin heuristic if free heap < 25MB
         return try {
             val rt = Runtime.getRuntime()
             val remainingHeapMb = (rt.maxMemory() - (rt.totalMemory() - rt.freeMemory())) / (1024 * 1024)
@@ -721,16 +750,16 @@ object OnDeviceNsfwClassifier {
                 // 1. Uniform colored backdrop (e.g. solid yellow, beige, or gold poster)
                 // 2. Monochrome / sepia warm noir posters unless overwhelming nudity
                 // 3. Close-up head/portrait posters (heavy face skin in upper frame with moderate collar/shoulder below)
-                val isPortraitCloseUp = upperSkinRatio >= 0.42f && bodySkinRatio < 0.50f
+                val isPortraitCloseUp = upperSkinRatio >= 0.48f && bodySkinRatio < 0.36f
                 val potatoScore = when {
-                    upperSkinRatio > 0.70f && bodySkinRatio > 0.70f -> 0.0f
+                    upperSkinRatio > 0.72f && bodySkinRatio > 0.72f -> 0.0f
                     isMonochrome && bodySkinRatio < 0.55f -> 0.0f
-                    isPortraitCloseUp && bodySkinRatio < 0.48f -> 0.0f
-                    bodySkinRatio > 0.44f && maxRowSkinRatio >= 0.38f ->
-                        ((bodySkinRatio - 0.44f) * 2.0f + 0.45f).coerceIn(0.0f, 1.0f)
-                    bodySkinRatio > 0.30f && maxRowSkinRatio >= 0.30f -> 0.35f
-                    bodySkinRatio > 0.20f && maxRowSkinRatio >= 0.20f -> 0.25f
-                    bodySkinRatio > 0.14f && maxRowSkinRatio >= 0.14f -> 0.15f
+                    isPortraitCloseUp && bodySkinRatio < 0.36f -> 0.0f
+                    bodySkinRatio > 0.42f && maxRowSkinRatio >= 0.36f ->
+                        ((bodySkinRatio - 0.42f) * 2.0f + 0.45f).coerceIn(0.0f, 1.0f)
+                    bodySkinRatio > 0.28f && maxRowSkinRatio >= 0.28f -> 0.35f
+                    bodySkinRatio > 0.16f && maxRowSkinRatio >= 0.18f -> 0.22f
+                    bodySkinRatio > 0.12f && maxRowSkinRatio >= 0.12f -> 0.14f
                     else -> 0.0f
                 }
 
@@ -960,13 +989,20 @@ object OnDeviceNsfwClassifier {
      * available physical RAM drops below 25MB, or JVM remaining heap is under 8MB.
      */
     fun isDeviceUnderMemoryPressure(ctx: Context): Boolean {
+        val now = System.currentTimeMillis()
+        if ((now - lastMemPressureCheckMs) in 0L..499L) {
+            return cachedMemPressure
+        }
         return try {
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
             val mi = ActivityManager.MemoryInfo()
             am.getMemoryInfo(mi)
             val rt = Runtime.getRuntime()
             val remainingHeap = rt.maxMemory() - (rt.totalMemory() - rt.freeMemory())
-            mi.lowMemory || mi.availMem < 25 * 1024 * 1024L || remainingHeap < 8 * 1024 * 1024L
+            val pressure = mi.lowMemory || mi.availMem < 25 * 1024 * 1024L || remainingHeap < 8 * 1024 * 1024L
+            cachedMemPressure = pressure
+            lastMemPressureCheckMs = now
+            pressure
         } catch (_: Throwable) {
             false
         }
