@@ -134,7 +134,7 @@ fun queryUdpDns(hostname: String, dnsServerIp: String, timeoutMs: Int = 1500, qu
         val packet = DatagramPacket(query, query.size, serverAddr, 53)
         socket.send(packet)
 
-        val buffer = ByteArray(512)
+        val buffer = ByteArray(1232)
         val response = DatagramPacket(buffer, buffer.size)
         socket.receive(response)
         parseDnsResponse(buffer, response.length, hostname, txId)
@@ -172,7 +172,7 @@ private val dnsRaceThreadCounter = AtomicInteger(0)
 private val dnsRaceExecutor: ThreadPoolExecutor by lazy {
     ThreadPoolExecutor(
         0,
-        8,
+        24,
         30L,
         TimeUnit.SECONDS,
         SynchronousQueue(),
@@ -240,14 +240,14 @@ class ResilientFallbackDns internal constructor(
     )
 
     companion object {
-        // Fast-fail timeouts prevent blackholed DoH servers from stalling the 4s cascade budget.
+        // Fast-fail timeouts prevent blackholed DoH servers from exhausting the cascade budget.
         private fun fastDohClient(bootstrapClient: OkHttpClient): OkHttpClient =
             bootstrapClient.newBuilder()
                 .cache(null)
-                .connectTimeout(1500L, TimeUnit.MILLISECONDS)
-                .readTimeout(1500L, TimeUnit.MILLISECONDS)
-                .writeTimeout(1500L, TimeUnit.MILLISECONDS)
-                .callTimeout(2000L, TimeUnit.MILLISECONDS)
+                .connectTimeout(1400L, TimeUnit.MILLISECONDS)
+                .readTimeout(1400L, TimeUnit.MILLISECONDS)
+                .writeTimeout(1400L, TimeUnit.MILLISECONDS)
+                .callTimeout(1800L, TimeUnit.MILLISECONDS)
                 .eventListenerFactory(SafeDns.ipv6EventListenerFactory())
                 .build()
     }
@@ -328,7 +328,7 @@ class ResilientFallbackDns internal constructor(
     override fun lookup(hostname: String): List<InetAddress> {
         parseNumericAddress(hostname)?.let { return it }
 
-        val deadline = System.currentTimeMillis() + 4000L
+        val deadline = System.currentTimeMillis() + if (enableDualThreadPrimary) 4500L else 5500L
 
         // 1. Primary DoH: Quad9 (Unfiltered) + Mozilla Cloudflare
         val primaryResult = if (enableDualThreadPrimary) {
@@ -372,10 +372,21 @@ private fun queryUdpPlainList(hostname: String, ips: List<String>, deadline: Lon
     val ordered = SafeDns.orderByIpFamilyHealth(staticAddrs)
     val preferV6 = !SafeDns.hasUsableIpv4() && SafeDns.shouldQueryIpv6()
     val primaryType = if (preferV6) 28 else 1
+    val fallbackType = if (primaryType == 1 && SafeDns.shouldQueryIpv6()) 28 else if (primaryType == 28 && SafeDns.hasUsableIpv4()) 1 else null
     for (serverAddr in ordered) {
+        val remaining = (deadline - System.currentTimeMillis()).toInt()
+        if (remaining <= 0) break
         val ip = serverAddr.hostAddress ?: continue
-        val res = queryUdpDns(hostname, ip, timeoutMs = 1000, queryType = primaryType)
+        val perQueryTimeout = remaining.coerceIn(300, 1000)
+        val res = queryUdpDns(hostname, ip, timeoutMs = perQueryTimeout, queryType = primaryType)
         if (!res.isNullOrEmpty()) return res
+        if (fallbackType != null) {
+            val rem2 = (deadline - System.currentTimeMillis()).toInt()
+            if (rem2 > 200) {
+                val resFallback = queryUdpDns(hostname, ip, timeoutMs = rem2.coerceIn(300, 800), queryType = fallbackType)
+                if (!resFallback.isNullOrEmpty()) return resFallback
+            }
+        }
         if (System.currentTimeMillis() >= deadline) break
     }
     return null
@@ -548,7 +559,9 @@ fun OkHttpClient.Builder.addGoogleDns() = (
         "https://dns.google/dns-query",
         listOf(
             "8.8.4.4",
-            "8.8.8.8"
+            "8.8.8.8",
+            "2001:4860:4860::8844",
+            "2001:4860:4860::8888"
         )
     ))
 
@@ -579,7 +592,9 @@ fun OkHttpClient.Builder.addDNSWatchDns() = (
         "https://resolver2.dns.watch/dns-query",
         listOf(
             "84.200.69.80",
-            "84.200.70.40"
+            "84.200.70.40",
+            "2001:1608:10:25::1c04:b12f",
+            "2001:1608:10:25::9249:d69b"
         )
     ))
 
@@ -599,7 +614,9 @@ fun OkHttpClient.Builder.addDnsSbDns() = (
         "https://doh.dns.sb/dns-query",
         listOf(
             "185.222.222.222",
-            "45.11.45.11"
+            "45.11.45.11",
+            "2a09::",
+            "2a11::"
         )
     ))
 
@@ -608,6 +625,8 @@ fun OkHttpClient.Builder.addCanadianShieldDns() = (
         "https://private.canadianshield.cira.ca/dns-query",
         listOf(
             "149.112.121.10",
-            "149.112.122.10"
+            "149.112.122.10",
+            "2620:10a:80bb::10",
+            "2620:10a:80bc::10"
         )
     ))

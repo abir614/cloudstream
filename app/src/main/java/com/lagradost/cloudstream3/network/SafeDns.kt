@@ -2,9 +2,11 @@ package com.lagradost.cloudstream3.network
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.EventListener
@@ -75,6 +77,7 @@ class SafeDns(
         private val consecutiveIpv6Failures = AtomicInteger(0)
         private val lastProbeAttemptMs = AtomicLong(0L)
         private val isProbeInFlight = AtomicBoolean(false)
+        private val ipv6StateLock = Any()
 
         fun networkEpoch(): Int = networkEpochCounter.get()
 
@@ -88,81 +91,108 @@ class SafeDns(
                     networkCallbackRegistered.set(false)
                     return
                 }
-                val request = NetworkRequest.Builder()
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .build()
-                cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+                val callback = object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) = onNetworkChanged()
                     override fun onLost(network: Network) = onNetworkChanged()
+                    override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) =
+                        onNetworkChanged()
                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) =
                         refreshCapabilitiesFromSystem()
-                })
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    cm.registerDefaultNetworkCallback(callback)
+                } else {
+                    val request = NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build()
+                    cm.registerNetworkCallback(request, callback)
+                }
             } catch (_: Throwable) {
-                // Missing permission or unit test environment
+                networkCallbackRegistered.set(false)
             }
         }
 
         fun onNetworkChanged() {
-            networkEpochCounter.incrementAndGet()
-            lastCapCheckMs.set(0L)
-            ipv6ConfirmedHealthyUntilMs.set(0L)
-            ipv6BlackholedUntilMs.set(0L)
-            lastIpv6FailureMs.set(0L)
-            consecutiveIpv6Failures.set(0)
-            lastProbeAttemptMs.set(0L)
-        }
-
-        internal fun recordIpv6Success() {
-            val now = System.currentTimeMillis()
-            consecutiveIpv6Failures.set(0)
-            lastIpv6FailureMs.set(0L)
-            ipv6BlackholedUntilMs.set(0L)
-            ipv6ConfirmedHealthyUntilMs.set(now + IPV6_HEALTHY_TTL_MS)
-        }
-
-        internal fun recordIpv6Failure() {
-            val now = System.currentTimeMillis()
-            lastIpv6FailureMs.set(now)
-            ipv6ConfirmedHealthyUntilMs.set(0L)
-            if (consecutiveIpv6Failures.incrementAndGet() >= 2) {
-                ipv6BlackholedUntilMs.set(now + IPV6_BLACKHOLE_COOLDOWN_MS)
+            synchronized(ipv6StateLock) {
+                networkEpochCounter.incrementAndGet()
+                lastCapCheckMs.set(0L)
+                ipv6ConfirmedHealthyUntilMs.set(0L)
+                ipv6BlackholedUntilMs.set(0L)
+                lastIpv6FailureMs.set(0L)
+                consecutiveIpv6Failures.set(0)
+                lastProbeAttemptMs.set(0L)
             }
         }
 
-        internal fun recordIpv4Success() {
-            val now = System.currentTimeMillis()
-            val prevV6Fail = lastIpv6FailureMs.get()
-            if (prevV6Fail > 0L && (now - prevV6Fail) in 0L..60_000L && ipv6ConfirmedHealthyUntilMs.get() <= now) {
-                // IPv6 just failed while IPv4 succeeded on the same network -> trip broken-IPv6 circuit breaker immediately
-                ipv6BlackholedUntilMs.set(now + IPV6_BLACKHOLE_COOLDOWN_MS)
+        internal fun recordIpv6Success(expectedEpoch: Int = networkEpochCounter.get()) {
+            synchronized(ipv6StateLock) {
+                if (expectedEpoch != networkEpochCounter.get()) return
+                val now = System.currentTimeMillis()
+                consecutiveIpv6Failures.set(0)
                 lastIpv6FailureMs.set(0L)
+                ipv6BlackholedUntilMs.set(0L)
+                ipv6ConfirmedHealthyUntilMs.set(now + IPV6_HEALTHY_TTL_MS)
+            }
+        }
+
+        internal fun recordIpv6Failure(expectedEpoch: Int = networkEpochCounter.get()) {
+            synchronized(ipv6StateLock) {
+                if (expectedEpoch != networkEpochCounter.get()) return
+                val now = System.currentTimeMillis()
+                val prevFail = lastIpv6FailureMs.getAndSet(now)
+                ipv6ConfirmedHealthyUntilMs.set(0L)
+                val failures = if (prevFail > 0L && (now - prevFail) > IPV6_BLACKHOLE_COOLDOWN_MS) {
+                    consecutiveIpv6Failures.set(1)
+                    1
+                } else {
+                    consecutiveIpv6Failures.incrementAndGet()
+                }
+                if (failures >= 2) {
+                    ipv6BlackholedUntilMs.set(now + IPV6_BLACKHOLE_COOLDOWN_MS)
+                }
+            }
+        }
+
+        internal fun recordIpv4Success(expectedEpoch: Int = networkEpochCounter.get()) {
+            synchronized(ipv6StateLock) {
+                if (expectedEpoch != networkEpochCounter.get()) return
+                val now = System.currentTimeMillis()
+                val prevV6Fail = lastIpv6FailureMs.get()
+                if (prevV6Fail > 0L && (now - prevV6Fail) in 0L..60_000L && ipv6ConfirmedHealthyUntilMs.get() <= now) {
+                    // IPv6 just failed while IPv4 succeeded on the same network -> trip broken-IPv6 circuit breaker immediately
+                    ipv6BlackholedUntilMs.set(now + IPV6_BLACKHOLE_COOLDOWN_MS)
+                    lastIpv6FailureMs.set(0L)
+                }
             }
         }
 
         fun ipv6EventListenerFactory(): EventListener.Factory = object : EventListener.Factory {
-            override fun create(call: Call): EventListener = object : EventListener() {
-                override fun connectEnd(
-                    call: Call,
-                    inetSocketAddress: InetSocketAddress,
-                    proxy: Proxy,
-                    protocol: Protocol?
-                ) {
-                    if (proxy.type() != Proxy.Type.DIRECT) return
-                    when (inetSocketAddress.address) {
-                        is Inet6Address -> recordIpv6Success()
-                        is Inet4Address -> recordIpv4Success()
+            override fun create(call: Call): EventListener {
+                val epochAtStart = networkEpoch()
+                return object : EventListener() {
+                    override fun connectEnd(
+                        call: Call,
+                        inetSocketAddress: InetSocketAddress,
+                        proxy: Proxy,
+                        protocol: Protocol?
+                    ) {
+                        if (proxy.type() != Proxy.Type.DIRECT) return
+                        when (inetSocketAddress.address) {
+                            is Inet6Address -> recordIpv6Success(epochAtStart)
+                            is Inet4Address -> recordIpv4Success(epochAtStart)
+                        }
                     }
-                }
 
-                override fun connectFailed(
-                    call: Call,
-                    inetSocketAddress: InetSocketAddress,
-                    proxy: Proxy,
-                    protocol: Protocol?,
-                    ioe: IOException
-                ) {
-                    if (proxy.type() == Proxy.Type.DIRECT && inetSocketAddress.address is Inet6Address) {
-                        recordIpv6Failure()
+                    override fun connectFailed(
+                        call: Call,
+                        inetSocketAddress: InetSocketAddress,
+                        proxy: Proxy,
+                        protocol: Protocol?,
+                        ioe: IOException
+                    ) {
+                        if (proxy.type() == Proxy.Type.DIRECT && inetSocketAddress.address is Inet6Address) {
+                            recordIpv6Failure(epochAtStart)
+                        }
                     }
                 }
             }
@@ -171,14 +201,17 @@ class SafeDns(
         private fun isRoutableGlobalIpv6(addr: InetAddress): Boolean {
             if (addr !is Inet6Address) return false
             if (addr.isLoopbackAddress || addr.isLinkLocalAddress ||
-                addr.isAnyLocalAddress || addr.isMulticastAddress
+                addr.isAnyLocalAddress || addr.isMulticastAddress || addr.isSiteLocalAddress
             ) {
                 return false
             }
             val b = addr.address
-            // Exclude Unique Local Addresses (fc00::/7) and documentation prefix (2001:db8::/32)
+            // Exclude Unique Local (fc00::/7), Documentation (2001:db8::/32), and Teredo tunnel (2001:0000::/32)
             if ((b[0].toInt() and 0xFE) == 0xFC) return false
             if (b[0] == 0x20.toByte() && b[1] == 0x01.toByte() && b[2] == 0x0D.toByte() && b[3] == 0xB8.toByte()) {
+                return false
+            }
+            if (b[0] == 0x20.toByte() && b[1] == 0x01.toByte() && b[2] == 0x00.toByte() && b[3] == 0x00.toByte()) {
                 return false
             }
             return true
@@ -256,9 +289,21 @@ class SafeDns(
 
         /** Returns true if the current network appears able to query & route AAAA/IPv6 without blackholing. */
         fun shouldQueryIpv6(): Boolean {
-            val (_, hasGlobalIpv6) = getIpCapabilities()
+            val (hasIpv4, hasGlobalIpv6) = getIpCapabilities()
             if (!hasGlobalIpv6) return false
-            return ipv6BlackholedUntilMs.get() <= System.currentTimeMillis()
+            if (!hasIpv4) return true // IPv6-only client must always permit AAAA queries
+            val now = System.currentTimeMillis()
+            val blackholedUntil = ipv6BlackholedUntilMs.get()
+            if (blackholedUntil > 0L && now > blackholedUntil) {
+                synchronized(ipv6StateLock) {
+                    if (ipv6BlackholedUntilMs.get() in 1L until now) {
+                        ipv6BlackholedUntilMs.set(0L)
+                        consecutiveIpv6Failures.set(0)
+                    }
+                }
+                return true
+            }
+            return blackholedUntil <= now
         }
 
         private fun maybeTriggerAsyncIpv6Probe() {
@@ -268,11 +313,13 @@ class SafeDns(
             if ((now - last) in 0L until PROBE_COOLDOWN_MS) return
             if (!isProbeInFlight.compareAndSet(false, true)) return
             lastProbeAttemptMs.set(now)
+            val probeEpoch = networkEpoch()
 
             Thread({
                 try {
                     var reachable = false
                     for (host in IPV6_PROBE_TARGETS) {
+                        if (networkEpoch() != probeEpoch) break
                         var sock: Socket? = null
                         try {
                             sock = Socket()
@@ -284,12 +331,16 @@ class SafeDns(
                             try { sock?.close() } catch (_: Throwable) {}
                         }
                     }
-                    val finishNow = System.currentTimeMillis()
-                    if (reachable) {
-                        recordIpv6Success()
-                    } else {
-                        ipv6ConfirmedHealthyUntilMs.set(0L)
-                        ipv6BlackholedUntilMs.set(finishNow + IPV6_BLACKHOLE_COOLDOWN_MS)
+                    synchronized(ipv6StateLock) {
+                        if (probeEpoch == networkEpochCounter.get()) {
+                            val finishNow = System.currentTimeMillis()
+                            if (reachable) {
+                                recordIpv6Success(probeEpoch)
+                            } else {
+                                ipv6ConfirmedHealthyUntilMs.set(0L)
+                                ipv6BlackholedUntilMs.set(finishNow + IPV6_BLACKHOLE_COOLDOWN_MS)
+                            }
+                        }
                     }
                 } finally {
                     isProbeInFlight.set(false)
@@ -375,15 +426,30 @@ class SafeDns(
                 is Inet4Address -> {
                     val b0 = b[0].toInt() and 0xFF
                     val b1 = b[1].toInt() and 0xFF
+                    val b2 = b[2].toInt() and 0xFF
                     // 0.0.0.0/8 (current network)
                     // 100.64.0.0/10 (Carrier-Grade NAT)
+                    // 192.0.0.0/24 (IETF protocol assignments), 192.0.2.0/24 (TEST-NET-1), 192.88.99.0/24 (6to4 relay)
+                    // 198.18.0.0/15 (benchmarking), 198.51.100.0/24 (TEST-NET-2), 203.0.113.0/24 (TEST-NET-3)
                     // 240.0.0.0/4 (reserved/experimental)
-                    b0 == 0 || (b0 == 100 && b1 in 64..127) || b0 >= 240
+                    b0 == 0 ||
+                        (b0 == 100 && b1 in 64..127) ||
+                        (b0 == 192 && b1 == 0 && (b2 == 0 || b2 == 2)) ||
+                        (b0 == 192 && b1 == 88 && b2 == 99) ||
+                        (b0 == 198 && (b1 == 18 || b1 == 19)) ||
+                        (b0 == 198 && b1 == 51 && b2 == 100) ||
+                        (b0 == 203 && b1 == 0 && b2 == 113) ||
+                        b0 >= 240
                 }
                 is Inet6Address -> {
                     // Check IPv4-mapped IPv6 (::ffff:w.x.y.z)
                     val isIpv4Mapped = (0..9).all { b[it] == 0.toByte() } &&
                             b[10] == 0xFF.toByte() && b[11] == 0xFF.toByte()
+
+                    // Check IPv4-translated IPv6 (::ffff:0:w.x.y.z, RFC 2765)
+                    val isIpv4Translated = (0..7).all { b[it] == 0.toByte() } &&
+                            b[8] == 0xFF.toByte() && b[9] == 0xFF.toByte() &&
+                            b[10] == 0.toByte() && b[11] == 0.toByte()
 
                     // Check IPv4-compatible IPv6 (::w.x.y.z, deprecated)
                     val isIpv4Compatible = (0..11).all { b[it] == 0.toByte() } &&
@@ -394,13 +460,49 @@ class SafeDns(
                             b[2] == 0xFF.toByte() && b[3] == 0x9B.toByte() &&
                             (4..11).all { b[it] == 0.toByte() }
 
-                    if (isIpv4Mapped || isIpv4Compatible || isNat64) {
+                    if (isIpv4Mapped || isIpv4Translated || isIpv4Compatible || isNat64) {
                         try {
                             val embeddedIpv4 = InetAddress.getByAddress(b.copyOfRange(12, 16))
                             return embeddedIpv4.isBlocked()
                         } catch (_: Throwable) {
                             return true
                         }
+                    }
+
+                    // NAT64 Local-Use Prefix (64:ff9b:1::/48, RFC 8215)
+                    if (b[0] == 0x00.toByte() && b[1] == 0x64.toByte() &&
+                        b[2] == 0xFF.toByte() && b[3] == 0x9B.toByte() &&
+                        b[4] == 0x00.toByte() && b[5] == 0x01.toByte()
+                    ) {
+                        return true
+                    }
+
+                    // 6to4 prefix (2002::/16): embedded IPv4 is in bytes 2..5
+                    if (b[0] == 0x20.toByte() && b[1] == 0x02.toByte()) {
+                        return try {
+                            InetAddress.getByAddress(b.copyOfRange(2, 6)).isBlocked()
+                        } catch (_: Throwable) {
+                            true
+                        }
+                    }
+
+                    // Teredo tunnel prefix (2001:0000::/32)
+                    if (b[0] == 0x20.toByte() && b[1] == 0x01.toByte() &&
+                        b[2] == 0x00.toByte() && b[3] == 0x00.toByte()
+                    ) {
+                        return true
+                    }
+
+                    // Discard-only prefix (100::/64)
+                    if (b[0] == 0x01.toByte() && (1..7).all { b[it] == 0.toByte() }) {
+                        return true
+                    }
+
+                    // Documentation prefix (2001:db8::/32)
+                    if (b[0] == 0x20.toByte() && b[1] == 0x01.toByte() &&
+                        b[2] == 0x0D.toByte() && b[3] == 0xB8.toByte()
+                    ) {
+                        return true
                     }
 
                     // fc00::/7 (Unique Local Address - ULA)
@@ -410,13 +512,56 @@ class SafeDns(
             }
         }
 
-        /**
-         * Subnet Data Transfer Maze:
-         * Clusters resolved IP addresses by subnet prefixes (/24 for IPv4, /48 for IPv6).
-         * Interleaves and randomizes address selection across disparate subnets to prevent
-         * single-node CDN throttling, ISP DPI tracking, and network fingerprinting.
-         */
         private val IPV4_LITERAL_REGEX = Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$")
+
+        private fun parseNonCanonicalIpv4(host: String): InetAddress? {
+            if (host.isEmpty()) return null
+            val parts = host.split('.')
+            if (parts.isEmpty() || parts.size > 4) return null
+            val parsed = LongArray(parts.size)
+            for (i in parts.indices) {
+                val part = parts[i]
+                if (part.isEmpty()) return null
+                val value = try {
+                    when {
+                        part.startsWith("0x", ignoreCase = true) -> {
+                            val hex = part.substring(2)
+                            if (hex.isEmpty() || !hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+                            hex.toLong(16)
+                        }
+                        part.length > 1 && part.startsWith("0") -> {
+                            if (!part.all { it in '0'..'7' }) return null
+                            part.toLong(8)
+                        }
+                        else -> {
+                            if (!part.all { it in '0'..'9' }) return null
+                            part.toLong(10)
+                        }
+                    }
+                } catch (_: NumberFormatException) {
+                    return null
+                }
+                parsed[i] = value
+            }
+            val ipv4Long = when (parts.size) {
+                1 -> if (parsed[0] in 0L..0xFFFFFFFFL) parsed[0] else return null
+                2 -> if (parsed[0] in 0L..255L && parsed[1] in 0L..0xFFFFFFL) (parsed[0] shl 24) or parsed[1] else return null
+                3 -> if (parsed[0] in 0L..255L && parsed[1] in 0L..255L && parsed[2] in 0L..0xFFFFL) (parsed[0] shl 24) or (parsed[1] shl 16) or parsed[2] else return null
+                4 -> if (parsed.all { it in 0L..255L }) (parsed[0] shl 24) or (parsed[1] shl 16) or (parsed[2] shl 8) or parsed[3] else return null
+                else -> return null
+            }
+            val bytes = byteArrayOf(
+                ((ipv4Long ushr 24) and 0xFF).toByte(),
+                ((ipv4Long ushr 16) and 0xFF).toByte(),
+                ((ipv4Long ushr 8) and 0xFF).toByte(),
+                (ipv4Long and 0xFF).toByte()
+            )
+            return try {
+                InetAddress.getByAddress(bytes)
+            } catch (_: Throwable) {
+                null
+            }
+        }
 
         /**
          * Validates that a URL's scheme, host, and address do not target a blocked
@@ -434,13 +579,16 @@ class SafeDns(
                 val scheme = parsed.protocol?.lowercase()
                 if (scheme != "http" && scheme != "https") return false
 
-                val lowerHost = host.lowercase()
-                if (lowerHost == "localhost" || lowerHost.endsWith(".localhost") || lowerHost.endsWith(".local")) {
+                val lowerHost = host.trimEnd('.').lowercase()
+                if (lowerHost.isEmpty() || lowerHost == "localhost" || lowerHost.endsWith(".localhost") || lowerHost.endsWith(".local")) {
                     return false
                 }
 
-                // Check literal IPv4/IPv6 hosts synchronously without network syscalls
+                // Check literal IPv4/IPv6 (including hex/octal/decimal integer IPv4 obfuscations) synchronously
                 val unbracketed = lowerHost.removePrefix("[").removeSuffix("]")
+                parseNonCanonicalIpv4(unbracketed)?.let { nonCanonical ->
+                    return !nonCanonical.isBlocked()
+                }
                 val isLiteralIp = unbracketed.contains(':') || IPV4_LITERAL_REGEX.matches(unbracketed)
                 if (isLiteralIp) {
                     val addr = InetAddress.getByName(unbracketed)
@@ -451,7 +599,7 @@ class SafeDns(
                     return true
                 }
 
-                val addrs = okhttp3.Dns.SYSTEM.lookup(host)
+                val addrs = okhttp3.Dns.SYSTEM.lookup(lowerHost)
                 addrs.isNotEmpty() && addrs.none { it.isBlocked() }
             } catch (_: Throwable) {
                 false

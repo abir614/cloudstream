@@ -126,7 +126,7 @@ open class ParentItemAdapter(
                 )
             }
             homeChildRecyclerview.enableFocusDrawingOrder()
-            (homeChildRecyclerview.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = false
+            (homeChildRecyclerview.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = true
             val resolvedUpId = homeChildRecyclerview.nextFocusUpId.let { raw ->
                 if (isLayout(TV) && raw == R.id.home_child_more_info) null else raw
             }

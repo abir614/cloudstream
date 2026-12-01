@@ -12,8 +12,8 @@ import com.lagradost.cloudstream3.BuildConfig
 import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.MainActivity.Companion.deleteFileOnExit
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mvvm.safe
+import com.lagradost.cloudstream3.network.UpdateNetworkClient
 import com.lagradost.cloudstream3.receivers.PackageInstallerStatusReceiver
 import com.lagradost.cloudstream3.utils.UpdateSecurityGate
 import com.lagradost.cloudstream4.AppSettings
@@ -43,11 +43,14 @@ object ApkUpdater : AppUpdater {
         val activity = CommonActivity.activity ?: throw ErrorLoadingException("No activity found")
         clearOldFiles(activity)
 
-        val request = app.get(url)
-        val length = request.size
-        val body = request.body
-        body.use { body ->
-            val length = length ?: body.contentLength()
+        val response = UpdateNetworkClient.requests.get(url)
+        val headerLength = response.size
+        response.okhttpResponse.use { httpResponse ->
+            if (!httpResponse.isSuccessful) {
+                throw ErrorLoadingException("Failed to download update: HTTP ${httpResponse.code}")
+            }
+            val body = httpResponse.body
+            val length = headerLength ?: body.contentLength()
             val readStream = body.byteStream()
 
             when (settings.updates.apkInstaller.get()) {
@@ -87,7 +90,6 @@ object ApkUpdater : AppUpdater {
         digest: DigestPair?,
         downloadProgress: (Long, Long?) -> Unit,
     ) = withContext(Dispatchers.IO) {
-        UpdateSecurityGate.requestUpdateChallenge()
         val stagedFile = File.createTempFile(APP_UPDATE_NAME, ".$APP_UPDATE_SUFFIX", activity.cacheDir)
 
         try {
@@ -278,7 +280,6 @@ object ApkUpdater : AppUpdater {
         digest: DigestPair?,
         downloadProgress: (Long, Long?) -> Unit
     ) = withContext(Dispatchers.IO) {
-        UpdateSecurityGate.requestUpdateChallenge()
         val downloadedFile = File.createTempFile(APP_UPDATE_NAME, ".$APP_UPDATE_SUFFIX", activity.cacheDir)
 
         try {
@@ -303,6 +304,7 @@ object ApkUpdater : AppUpdater {
                 }
             }
         } catch (t: Throwable) {
+            safe { downloadedFile.delete() }
             UpdateSecurityGate.lockGate()
             throw t
         }

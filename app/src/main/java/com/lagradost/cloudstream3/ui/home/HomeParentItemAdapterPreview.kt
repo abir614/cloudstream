@@ -485,13 +485,13 @@ class HomeParentItemAdapterPreview(
                 nextLeft = R.id.nav_rail_view,
                 nextRight = FOCUS_SELF
             )
-            (resumeRecyclerView.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = false
+            (resumeRecyclerView.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = true
 
             bookmarkRecyclerView.setLinearListLayout(
                 nextLeft = R.id.nav_rail_view,
                 nextRight = FOCUS_SELF
             )
-            (bookmarkRecyclerView.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = false
+            (bookmarkRecyclerView.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = true
 
             fixPaddingStatusbarMargin(topPadding)
 

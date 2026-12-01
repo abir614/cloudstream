@@ -37,9 +37,21 @@ class SafeDnsTest {
         assertTrue(InetAddress.getByName("240.0.0.1").isBlocked())
         assertTrue(InetAddress.getByName("224.0.0.1").isBlocked()) // Multicast
 
-        // IPv6 Unique Local Address (fc00::/7)
+        // IPv6 Unique Local Address (fc00::/7), NAT64 Local-Use (64:ff9b:1::/48),
+        // 6to4 private (2002::/16), Teredo (2001::/32), Documentation (2001:db8::/32), Discard (100::/64)
         assertTrue(InetAddress.getByName("fc00::1").isBlocked())
         assertTrue(InetAddress.getByName("fd12:3456:789a::1").isBlocked())
+        assertTrue(InetAddress.getByName("64:ff9b:1::1").isBlocked())
+        assertTrue(InetAddress.getByName("2002:7f00:1::1").isBlocked())
+        assertTrue(InetAddress.getByName("2001::1").isBlocked())
+        assertTrue(InetAddress.getByName("2001:db8::1").isBlocked())
+        assertTrue(InetAddress.getByName("100::1").isBlocked())
+
+        // IETF special / TEST-NET / benchmarking IPv4 ranges
+        assertTrue(InetAddress.getByName("192.0.2.1").isBlocked())
+        assertTrue(InetAddress.getByName("198.18.0.1").isBlocked())
+        assertTrue(InetAddress.getByName("198.51.100.1").isBlocked())
+        assertTrue(InetAddress.getByName("203.0.113.1").isBlocked())
 
         // IPv4-mapped IPv6 blocked addresses (::ffff:w.x.y.z)
         assertTrue(InetAddress.getByName("::ffff:127.0.0.1").isBlocked())
@@ -199,5 +211,19 @@ class SafeDnsTest {
         val v6OnlyTarget = SafeDns.orderByIpFamilyHealth(v6, ipv4Available = true, ipv6Available = false, ipv6Healthy = false, ipv6Blackholed = true)
         assertEquals(2, v6OnlyTarget.size)
         assertTrue(v6OnlyTarget.all { it is java.net.Inet6Address })
+    }
+
+    @Test
+    fun `test isUrlSafe blocks trailing dots and obfuscated IPv4 literals`() {
+        assertFalse(SafeDns.isUrlSafe("http://localhost./api", resolveDns = false))
+        assertFalse(SafeDns.isUrlSafe("http://foo.localhost./api", resolveDns = false))
+        assertFalse(SafeDns.isUrlSafe("http://router.local./", resolveDns = false))
+        assertFalse(SafeDns.isUrlSafe("http://0x7f000001/admin", resolveDns = false))
+        assertFalse(SafeDns.isUrlSafe("http://2130706433/admin", resolveDns = false))
+        assertFalse(SafeDns.isUrlSafe("http://0177.0.0.1/admin", resolveDns = false))
+        assertFalse(SafeDns.isUrlSafe("http://127.1/admin", resolveDns = false))
+        assertFalse(SafeDns.isUrlSafe("http://[64:ff9b:1::1]/admin", resolveDns = false))
+        assertFalse(SafeDns.isUrlSafe("http://[2002:7f00:1::1]/admin", resolveDns = false))
+        assertTrue(SafeDns.isUrlSafe("https://example.com/poster.jpg", resolveDns = false))
     }
 }

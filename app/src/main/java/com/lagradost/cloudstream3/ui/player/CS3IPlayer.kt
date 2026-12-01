@@ -634,15 +634,17 @@ class CS3IPlayer : IPlayer {
 
         exoPlayer = null
         event(PlayerAttachedEvent(null))
-        // On low-RAM / potato TV boxes, gently trim cached poster bitmaps & idle sockets on exit
+        // On low-RAM / potato TV boxes, gently trim cached poster bitmaps & idle sockets off the UI thread on exit
         try {
             val appCtx = com.lagradost.cloudstream3.CloudStreamApp.context ?: com.lagradost.cloudstream3.CloudStreamApp.appContext
             if (appCtx != null && (DeviceProfile.isLowEnd(appCtx) || DeviceProfile.isUltraPotato(appCtx))) {
-                com.lagradost.cloudstream3.utils.SystemMemoryOptimizer.reclaimBackgroundMemory(
-                    appCtx,
-                    force = false,
-                    trimImageCache = true
-                )
+                com.lagradost.cloudstream3.utils.Coroutines.ioSafe {
+                    com.lagradost.cloudstream3.utils.SystemMemoryOptimizer.reclaimBackgroundMemory(
+                        appCtx,
+                        force = false,
+                        trimImageCache = true
+                    )
+                }
             }
         } catch (_: Throwable) {
         }
@@ -1900,7 +1902,7 @@ class CS3IPlayer : IPlayer {
         val isSafeUrl = if (NativeCoreBridge.isNativeReady()) {
             NativeCoreBridge.validateUrlSafety(link.url)
         } else {
-            !link.url.contains("127.0.0.1") && !link.url.contains("localhost") && !link.url.contains("169.254.169.254")
+            com.lagradost.cloudstream3.network.SafeDns.isUrlSafe(link.url, resolveDns = false)
         }
         if (!isSafeUrl) {
             Log.e(TAG, "Blocked unsafe streaming URL by Zero-Trust gate: ${link.url}")
@@ -1913,7 +1915,7 @@ class CS3IPlayer : IPlayer {
         if (link is ExtractorLinkPlayList) {
             val hasUnsafe = link.playlist.any { item ->
                 if (NativeCoreBridge.isNativeReady()) !NativeCoreBridge.validateUrlSafety(item.url)
-                else item.url.contains("127.0.0.1") || item.url.contains("localhost") || item.url.contains("169.254.169.254")
+                else !com.lagradost.cloudstream3.network.SafeDns.isUrlSafe(item.url, resolveDns = false)
             }
             if (hasUnsafe) {
                 Log.e(TAG, "Blocked unsafe playlist item by Zero-Trust gate")
@@ -1923,8 +1925,11 @@ class CS3IPlayer : IPlayer {
             }
         }
 
-        // Potato device optimization: Unbind isolated extension sandbox process to reclaim ~35MB of RAM for ExoPlayer
-        com.lagradost.cloudstream3.services.ExtensionSandboxClient.releaseForPlayback(context)
+        // Potato device optimization: Unbind isolated extension sandbox process off main thread to reclaim ~35MB RAM
+        val appCtx = context.applicationContext ?: context
+        com.lagradost.cloudstream3.utils.Coroutines.ioSafe {
+            com.lagradost.cloudstream3.services.ExtensionSandboxClient.releaseForPlayback(appCtx)
+        }
 
         try {
             val mime = when (link.type) {

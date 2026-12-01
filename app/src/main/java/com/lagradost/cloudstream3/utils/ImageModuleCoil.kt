@@ -58,6 +58,8 @@ object ImageLoader {
     @Volatile
     private var imageHttpClient: OkHttpClient? = null
 
+    fun isInitialized(): Boolean = imageHttpClient != null
+
     internal fun getImageHttpClient(context: PlatformContext): OkHttpClient =
         imageHttpClient ?: synchronized(this) {
             imageHttpClient ?: buildImageHttpClient(context).also { imageHttpClient = it }
@@ -230,8 +232,8 @@ object ImageLoader {
     }
 
     fun getCensoredDrawable(context: android.content.Context): Drawable? {
-        return ContextCompat.getDrawable(context, R.drawable.censored_poster)
-            ?: ContextCompat.getDrawable(context, R.drawable.default_cover)
+        return getCachedDrawable(context, R.drawable.censored_poster)
+            ?: getCachedDrawable(context, R.drawable.default_cover)
     }
 
     fun applyCensoredPoster(imageView: ImageView, targetUrl: String? = null) {
@@ -392,11 +394,11 @@ object ImageLoader {
                 target(
                     onStart = { placeholder ->
                         val defaultPlaceholder = placeholder?.asDrawable(context.resources)
-                            ?: ContextCompat.getDrawable(context, R.drawable.default_cover)
+                            ?: getCachedDrawable(context, R.drawable.default_cover)
                         this@loadImageInternal.setImageDrawable(defaultPlaceholder)
                     },
                     onError = { error ->
-                        val defaultError = ContextCompat.getDrawable(context, R.drawable.default_cover)
+                        val defaultError = getCachedDrawable(context, R.drawable.default_cover)
                         this@loadImageInternal.setImageDrawable(error?.asDrawable(context.resources) ?: defaultError)
                         if (!isAdultAllowed) {
                             val level = NsfwFilterEngine.getFilterLevel(context)

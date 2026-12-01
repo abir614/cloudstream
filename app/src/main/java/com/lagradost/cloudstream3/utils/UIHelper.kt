@@ -682,6 +682,7 @@ object UIHelper {
     }
 
     private val tvFocusLoc = IntArray(2)
+    private val lastFocusedRowMap = java.util.WeakHashMap<RecyclerView, java.lang.ref.WeakReference<View>>()
 
     /**
      * Applies a modern, fluid Android TV card hover-up scale and elevation animation
@@ -741,19 +742,29 @@ object UIHelper {
             }
         }
 
+        val directParentRv = this.parent as? RecyclerView
+        val horizontalRv = (horizontalContainer as? RecyclerView)?.takeIf { it !== directParentRv }
+        val masterRv = rowContainer?.parent as? RecyclerView
+
         // Ensure the focused child and row always draw last (above left/right and top/bottom neighbors)
-        // on every GPU, including low-end/software-fallback SoCs where translationZ stays 0f.
-        (this.parent as? RecyclerView)?.let { rv ->
-            rv.enableFocusDrawingOrder()
-            rv.invalidate()
-        }
-        (horizontalContainer as? RecyclerView)?.let { rv ->
-            rv.enableFocusDrawingOrder()
-            rv.invalidate()
-        }
-        (rowContainer?.parent as? RecyclerView)?.let { rv ->
-            rv.enableFocusDrawingOrder()
-            rv.invalidate()
+        // without double-invalidating the full-screen master RecyclerView on horizontal card moves.
+        if (hasFocus) {
+            directParentRv?.let { rv ->
+                rv.enableFocusDrawingOrder()
+                rv.invalidate()
+            }
+            horizontalRv?.let { rv ->
+                rv.enableFocusDrawingOrder()
+                rv.invalidate()
+            }
+            masterRv?.let { rv ->
+                rv.enableFocusDrawingOrder()
+                val prevFocusedRow = lastFocusedRowMap[rv]?.get()
+                if (prevFocusedRow !== rowContainer) {
+                    lastFocusedRowMap[rv] = java.lang.ref.WeakReference(rowContainer)
+                    rv.invalidate()
+                }
+            }
         }
 
         // Hoist the entire parent row and horizontal rail above adjacent rows on capable GPUs;
@@ -848,14 +859,19 @@ object UIHelper {
     fun RecyclerView.enableFocusDrawingOrder() {
         if (getTag(R.id.focus_drawing_order_tag) == true) return
         setTag(R.id.focus_drawing_order_tag, true)
+        var cachedFocusedChild: View? = null
+        var cachedFocusedIdx = -1
         setChildDrawingOrderCallback { childCount, i ->
-            var focusedIndex = -1
-            for (idx in 0 until childCount) {
-                val child = getChildAt(idx)
-                if (child != null && (child.isFocused || child.hasFocus())) {
-                    focusedIndex = idx
-                    break
-                }
+            val focused = this.focusedChild
+            val focusedIndex = if (focused == null) {
+                -1
+            } else if (i > 0 && focused === cachedFocusedChild && cachedFocusedIdx in 0 until childCount && getChildAt(cachedFocusedIdx) === focused) {
+                cachedFocusedIdx
+            } else {
+                val idx = indexOfChild(focused)
+                cachedFocusedChild = focused
+                cachedFocusedIdx = idx
+                idx
             }
             if (focusedIndex < 0 || focusedIndex >= childCount) {
                 i

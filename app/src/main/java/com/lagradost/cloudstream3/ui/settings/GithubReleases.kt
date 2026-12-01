@@ -127,9 +127,12 @@ object GithubReleases : GithubRepository {
 
         // Rate-limit proof CDN fallback: Fetches release.json directly from GitHub Release CDN (Fastly/Azure) with 0 rate limits
         if (latestRelease == null) {
-            val targetTag = if (prerelease) prereleaseTag else "latest"
             val cdnUrls = listOf(
-                "https://github.com/$userName/$repository/releases/download/$targetTag/release.json",
+                if (prerelease) {
+                    "https://github.com/$userName/$repository/releases/download/$prereleaseTag/release.json"
+                } else {
+                    "https://github.com/$userName/$repository/releases/latest/download/release.json"
+                },
                 "https://raw.githubusercontent.com/$userName/$repository/master/release.json"
             )
             for (cdnUrl in cdnUrls) {
@@ -156,7 +159,7 @@ object GithubReleases : GithubRepository {
         val apkAssets = latestRelease.assets.filter { asset ->
             asset.contentType == contentType || asset.name.endsWith(".apk")
         }.sortedWith(compareByDescending { asset ->
-            InAppUpdater.parseVersionScore(asset.name)
+            InAppUpdater.parseVersionScore(InAppUpdater.extractVersionFromFileName(asset.name))
         })
 
         if (apkAssets.isEmpty()) {
@@ -190,12 +193,37 @@ object GithubReleases : GithubRepository {
         }
         val digest = sumsAsset?.let { asset ->
             try {
-                val sumsText = github.get(asset.browserDownloadUrl).text
-                val hash = sumsText.lines().firstOrNull { line ->
-                    val parts = line.trim().split("""\s+""".toRegex())
-                    parts.size >= 2 && parts.last().removePrefix("*") == foundAsset.name
-                }?.trim()?.split("""\s+""".toRegex())?.firstOrNull()?.lowercase()
-                if (!hash.isNullOrBlank()) "sha256:$hash" else null
+                val sumsResp = github.get(asset.browserDownloadUrl)
+                val sumsText = sumsResp.okhttpResponse.use { http ->
+                    if (http.isSuccessful) sumsResp.text else null
+                }
+                if (sumsText.isNullOrBlank()) {
+                    null
+                } else {
+                    val sigAsset = latestRelease.assets.firstOrNull {
+                        it.name.equals("SHA256SUMS.sig", ignoreCase = true) ||
+                            it.name.equals("SHA256SUMS.minisig", ignoreCase = true)
+                    }
+                    val sigValid = if (sigAsset != null) {
+                        val sigResp = github.get(sigAsset.browserDownloadUrl)
+                        val sigText = sigResp.okhttpResponse.use { http ->
+                            if (http.isSuccessful) sigResp.text.trim() else ""
+                        }
+                        com.lagradost.cloudstream3.utils.UpdateSecurityGate.verifyUpdateManifestSignature(sumsText, sigText)
+                    } else {
+                        true
+                    }
+                    if (!sigValid) {
+                        android.util.Log.e("GithubReleases", "Ed25519 signature verification failed for SHA256SUMS manifest!")
+                        null
+                    } else {
+                        val hash = sumsText.lines().firstOrNull { line ->
+                            val parts = line.trim().split("""\s+""".toRegex())
+                            parts.size >= 2 && parts.last().removePrefix("*") == foundAsset.name
+                        }?.trim()?.split("""\s+""".toRegex())?.firstOrNull()?.lowercase()
+                        if (!hash.isNullOrBlank()) "sha256:$hash" else null
+                    }
+                }
             } catch (_: Throwable) {
                 null
             }

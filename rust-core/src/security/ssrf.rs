@@ -32,9 +32,10 @@ pub fn validate_url_safety(raw_url: &str) -> Result<Url, NetworkSecurityError> {
         .host_str()
         .ok_or_else(|| NetworkSecurityError::InvalidUrl("Missing host in URL".to_string()))?;
 
-    // Rule 3: Check for localhost hostnames
-    let lower_host = host_str.to_lowercase();
-    if lower_host == "localhost"
+    // Rule 3: Check for localhost / trailing-dot local hostnames
+    let lower_host = host_str.trim_end_matches('.').to_lowercase();
+    if lower_host.is_empty()
+        || lower_host == "localhost"
         || lower_host.ends_with(".localhost")
         || lower_host.ends_with(".local")
     {
@@ -73,6 +74,15 @@ pub fn validate_ip_safety(ip: &IpAddr) -> Result<(), NetworkSecurityError> {
             if ipv4.is_link_local() {
                 return Err(NetworkSecurityError::CloudMetadataBlocked(ip.to_string()));
             }
+            // IETF protocol assignments / TEST-NET-1 / 6to4 relay / Benchmarking / TEST-NET-2 / TEST-NET-3
+            if (octets[0] == 192 && octets[1] == 0 && (octets[2] == 0 || octets[2] == 2))
+                || (octets[0] == 192 && octets[1] == 88 && octets[2] == 99)
+                || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
+                || (octets[0] == 198 && octets[1] == 51 && octets[2] == 100)
+                || (octets[0] == 203 && octets[1] == 0 && octets[2] == 113)
+            {
+                return Err(NetworkSecurityError::PrivateNetworkBlocked(ip.to_string()));
+            }
             // Multicast (224.0.0.0/4), Reserved/Class E (240.0.0.0/4), and Broadcast (255.255.255.255)
             if ipv4.is_broadcast() || ipv4.is_multicast() || octets[0] >= 240 {
                 return Err(NetworkSecurityError::PrivateNetworkBlocked(ip.to_string()));
@@ -83,13 +93,13 @@ pub fn validate_ip_safety(ip: &IpAddr) -> Result<(), NetworkSecurityError> {
                 return Err(NetworkSecurityError::PrivateNetworkBlocked(ip.to_string()));
             }
             let segments = ipv6.segments();
-            // Check IPv4-mapped (::ffff:w.x.y.z) & IPv4-compatible IPv6 (::w.x.y.z)
+            // Check IPv4-mapped (::ffff:w.x.y.z), IPv4-compatible (::w.x.y.z), and IPv4-translated (::ffff:0:w.x.y.z)
             if segments[0] == 0
                 && segments[1] == 0
                 && segments[2] == 0
                 && segments[3] == 0
-                && segments[4] == 0
-                && (segments[5] == 0xffff || segments[5] == 0)
+                && ((segments[4] == 0 && (segments[5] == 0xffff || segments[5] == 0))
+                    || (segments[4] == 0xffff && segments[5] == 0))
             {
                 let octets = ipv6.octets();
                 let v4 = std::net::Ipv4Addr::new(octets[12], octets[13], octets[14], octets[15]);
@@ -107,8 +117,30 @@ pub fn validate_ip_safety(ip: &IpAddr) -> Result<(), NetworkSecurityError> {
                 let v4 = std::net::Ipv4Addr::new(octets[12], octets[13], octets[14], octets[15]);
                 return validate_ip_safety(&IpAddr::V4(v4));
             }
-            // IPv6 Unique Local (fc00::/7) or Link-local (fe80::/10)
-            if (segments[0] & 0xfe00) == 0xfc00 || (segments[0] & 0xffc0) == 0xfe80 {
+            // NAT64 local-use prefix (64:ff9b:1::/48)
+            if segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2] == 0x0001 {
+                return Err(NetworkSecurityError::PrivateNetworkBlocked(ip.to_string()));
+            }
+            // 6to4 (2002::/16): embedded IPv4 in bytes 2..=5
+            if segments[0] == 0x2002 {
+                let octets = ipv6.octets();
+                let v4 = std::net::Ipv4Addr::new(octets[2], octets[3], octets[4], octets[5]);
+                return validate_ip_safety(&IpAddr::V4(v4));
+            }
+            // Teredo (2001:0000::/32), Documentation (2001:db8::/32), Discard-only (100::/64)
+            if (segments[0] == 0x2001 && (segments[1] == 0 || segments[1] == 0x0db8))
+                || (segments[0] == 0x0100
+                    && segments[1] == 0
+                    && segments[2] == 0
+                    && segments[3] == 0)
+            {
+                return Err(NetworkSecurityError::PrivateNetworkBlocked(ip.to_string()));
+            }
+            // IPv6 Unique Local (fc00::/7), Link-local (fe80::/10), or deprecated Site-local (fec0::/10)
+            if (segments[0] & 0xfe00) == 0xfc00
+                || (segments[0] & 0xffc0) == 0xfe80
+                || (segments[0] & 0xffc0) == 0xfec0
+            {
                 return Err(NetworkSecurityError::PrivateNetworkBlocked(ip.to_string()));
             }
         }
@@ -183,5 +215,17 @@ mod tests {
     fn test_userinfo_loopback_blocked() {
         assert!(validate_url_safety("http://admin:secret@127.0.0.1:8080/data").is_err());
         assert!(validate_url_safety("https://user:pass@192.168.1.1/router").is_err());
+    }
+
+    #[test]
+    fn test_extended_ssrf_bypasses_blocked() {
+        assert!(validate_url_safety("http://localhost./api").is_err());
+        assert!(validate_url_safety("http://0x7f000001/admin").is_err());
+        assert!(validate_url_safety("http://2130706433/admin").is_err());
+        assert!(validate_url_safety("http://198.18.0.1/bench").is_err());
+        assert!(validate_url_safety("http://[64:ff9b:1::1]/nat64").is_err());
+        assert!(validate_url_safety("http://[2002:7f00:1::1]/6to4").is_err());
+        assert!(validate_url_safety("http://[2001:db8::1]/doc").is_err());
+        assert!(validate_url_safety("http://[100::1]/discard").is_err());
     }
 }

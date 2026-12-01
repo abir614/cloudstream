@@ -49,9 +49,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
+import java.util.concurrent.BlockingDeque
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.RejectedExecutionHandler
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -204,16 +205,16 @@ object OnDeviceNsfwClassifier {
                 )
             }
             // Tier 2: Low-end / potato with healthy resource headroom (>= 250MB free RAM, >= 4 cores, >= 24MB heap)
-            // Use 2 single-threaded sessions on 4-core SoCs for 2x poster classification throughput
-            // without starving the 4-core display/decoder pipeline.
+            // Use 1 session with 2 threads + ARM NEON XNNPACK on 2 cores (leaving 2 cores free for UI/RenderThread)
+            // plus a gentle 4ms cooperative yield between frames so scrolling stays fluid.
             isLowEnd && availMb >= 250L && cores >= 4 && freeHeapMb >= 24L -> {
                 NsfwExecutionConfig(
-                    preloaderConcurrency = 4,
-                    maxSessions = 2,
-                    interpreterThreads = 1,
+                    preloaderConcurrency = 3,
+                    maxSessions = 1,
+                    interpreterThreads = 2,
                     useXnnpack = useXnnpack,
-                    coroutineDelayMs = 0L,
-                    cpuPacingSleepMs = 0L
+                    coroutineDelayMs = 4L,
+                    cpuPacingSleepMs = 4L
                 )
             }
             // Tier 3: Standard low-end (e.g. 180MB - 349MB free RAM)
@@ -808,6 +809,20 @@ object OnDeviceNsfwClassifier {
     }
 
     /**
+     * LIFO bounded deque so newly bound visible posters always execute ahead of scrolled-past cards,
+     * while the oldest stale offscreen tasks are evicted from the tail when capacity is reached.
+     */
+    private class LifoBlockingDeque<E>(capacity: Int) : LinkedBlockingDeque<E>(capacity) {
+        override fun offer(e: E): Boolean = super.offerFirst(e)
+        override fun offer(e: E, timeout: Long, unit: TimeUnit): Boolean = super.offerFirst(e, timeout, unit)
+        override fun add(e: E): Boolean {
+            super.addFirst(e)
+            return true
+        }
+        override fun put(e: E) = super.putFirst(e)
+    }
+
+    /**
      * Safe classification task that holds weak view reference and strong drawable reference during bounded execution.
      */
     private class SafeClassificationTask(
@@ -815,10 +830,12 @@ object OnDeviceNsfwClassifier {
         val imageKey: String,
         val targetDrawable: Drawable,
         val appContext: Context,
+        val wasAttachedAtEnqueue: Boolean,
         val dHash: Long? = null
     ) : Runnable {
         private fun isKeyStillBound(view: ImageView?): Boolean {
             if (view == null) return false
+            if (wasAttachedAtEnqueue && !view.isAttachedToWindow) return false
             val tag = try {
                 view.getTag(R.id.coil_image_url_tag)
             } catch (_: Throwable) {
@@ -864,14 +881,9 @@ object OnDeviceNsfwClassifier {
 
         override fun run() {
             try {
-                // Skip recycled views immediately before spending CPU/TFLite cycles
+                // Skip recycled or scrolled-offscreen detached views immediately before spending CPU/TFLite cycles
                 val preCheckView = weakImageView.get() ?: return
-                val preCheckTag = try {
-                    preCheckView.getTag(R.id.coil_image_url_tag)
-                } catch (_: Throwable) {
-                    null
-                }
-                if (preCheckTag != null && preCheckTag != imageKey) {
+                if (!isKeyStillBound(preCheckView)) {
                     return
                 }
 
@@ -906,16 +918,16 @@ object OnDeviceNsfwClassifier {
                 val score = classifyDrawableScore(appContext, drawable, fast)
                 recordScore(imageKey, score, appContext, resolvedHash)
 
-                // Cooperative yield on low-end / potato SoCs so TFLite background work doesn't starve TV RenderThread
-                val pacingMs = getNsfwExecutionConfig(appContext).cpuPacingSleepMs
-                if (pacingMs > 0L) {
-                    try { Thread.sleep(pacingMs) } catch (_: InterruptedException) {}
-                }
-
                 val activeThreshold = NsfwFilterEngine.getVisualThreshold(appContext)
                 postWhenBound { activeView ->
                     val animate = DeviceProfile.tier(activeView.context) != DeviceTier.LOW
                     applyVisualFilterResult(activeView, imageKey, drawable, score, activeThreshold, appContext, animate)
+                }
+
+                // Cooperative yield on low-end / potato SoCs after posting UI update so next queued task doesn't starve RenderThread
+                val pacingMs = getNsfwExecutionConfig(appContext).cpuPacingSleepMs
+                if (pacingMs > 0L) {
+                    try { Thread.sleep(pacingMs) } catch (_: InterruptedException) {}
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "Background poster classification error: ${t.message}")
@@ -967,7 +979,7 @@ object OnDeviceNsfwClassifier {
             threads,
             60L,
             TimeUnit.SECONDS,
-            LinkedBlockingQueue<Runnable>(queueCap),
+            LifoBlockingDeque<Runnable>(queueCap),
             { runnable ->
                 Thread {
                     try {
@@ -987,11 +999,13 @@ object OnDeviceNsfwClassifier {
             },
             RejectedExecutionHandler { r, executor ->
                 if (!executor.isShutdown) {
-                    val evicted = executor.queue.poll()
+                    val queue = executor.queue
+                    @Suppress("UNCHECKED_CAST")
+                    val evicted = (queue as? BlockingDeque<Runnable>)?.pollLast() ?: queue.poll()
                     if (evicted is SafeClassificationTask) {
                         evicted.onEvicted()
                     }
-                    if (!executor.queue.offer(r)) {
+                    if (!queue.offer(r)) {
                         if (r is SafeClassificationTask) {
                             r.onEvicted()
                         }
@@ -1564,6 +1578,7 @@ object OnDeviceNsfwClassifier {
             imageKey = imageKey,
             targetDrawable = drawable,
             appContext = appContext,
+            wasAttachedAtEnqueue = imageView.isAttachedToWindow,
             dHash = null
         )
         if (isModelPermanentlyUnavailable) {

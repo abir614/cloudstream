@@ -87,6 +87,7 @@ import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.safe
 import com.lagradost.cloudstream3.mvvm.observe
 import com.lagradost.cloudstream3.mvvm.observeNullable
+import com.lagradost.cloudstream3.network.ensureClientInitialized
 import com.lagradost.cloudstream3.network.initClient
 import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.plugins.PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins
@@ -622,11 +623,6 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             logError(e)
         }
         InAppUpdater.checkAndResumePendingInstall(this)
-        ioSafe {
-            if (DeviceProfile.isLowEnd(this@MainActivity)) {
-                SystemMemoryOptimizer.reclaimBackgroundMemory(this@MainActivity)
-            }
-        }
     }
 
     override fun onPause() {
@@ -1164,7 +1160,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        app.initClient(this, ignoreSSL = false)
+        app.ensureClientInitialized(this)
         @OptIn(UnsafeSSL::class)
         insecureApp.initClient(this, ignoreSSL = true)
 

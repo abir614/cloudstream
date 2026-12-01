@@ -549,7 +549,11 @@ class HomeViewModel : ViewModel() {
                 // 2. Viewport-First Hardware-Adaptive Preload:
                 // Preload the visible viewport (banners at hero resolution + top rail posters) across ALL
                 // device tiers so hero banner #0 and first rows open sharply without eviction or lag.
-                val initialLimit = budget.viewportPreloadCount.coerceIn(10, 20)
+                val initialLimit = if (budget.isLowMemory) {
+                    budget.viewportPreloadCount
+                } else {
+                    budget.viewportPreloadCount.coerceIn(8, 20)
+                }
                 val initialVisibleTargets = (bannerItems + allRailItems.take(initialLimit)).distinctBy { it.posterUrl }
 
                 val itemsToLoad = initialVisibleTargets.filter { target ->
@@ -563,7 +567,11 @@ class HomeViewModel : ViewModel() {
                 if (itemsToLoad.isNotEmpty()) {
                     val totalPosters = itemsToLoad.size
                     val posterMsg = preloaderContext.getString(R.string.loading_posters)
-                    val maxConcurrency = if (isLowEnd) budget.preloaderConcurrency.coerceIn(2, 4) else budget.preloaderConcurrency
+                    val maxConcurrency = when {
+                        budget.isLowMemory -> 1
+                        isLowEnd -> budget.preloaderConcurrency.coerceIn(2, 3)
+                        else -> budget.preloaderConcurrency
+                    }
                     val pacingDelayMs = budget.pacingDelayMs
 
                     // True proportional progress tracking: Phase 2 covers the remaining 80% (20% -> 100%)

@@ -26,6 +26,9 @@ impl HostContext {
     pub fn new(max_memory_bytes: usize) -> Self {
         let limits = StoreLimitsBuilder::new()
             .memory_size(max_memory_bytes)
+            .tables(4)
+            .table_elements(4096)
+            .instances(4)
             .build();
 
         Self {

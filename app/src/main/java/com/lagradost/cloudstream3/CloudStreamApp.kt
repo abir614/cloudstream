@@ -15,6 +15,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import com.lagradost.api.setContext
 import com.lagradost.cloudstream3.BuildConfig
+import com.lagradost.cloudstream3.network.ensureClientInitialized
 import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR
 import com.lagradost.cloudstream3.ui.settings.Globals.TV
@@ -219,6 +220,9 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory {
                 com.lagradost.cloudstream3.services.NativeCoreBridge.parseM3u8(content, baseUrl)
             }
 
+            // Initialize core HTTP client (SafeDns + tier-sized pool) for background services before MainActivity
+            com.lagradost.cloudstream3.app.ensureClientInitialized(this)
+
             com.lagradost.cloudstream3.di.ServiceLocator.telemetry.recordBreadcrumb("App", "Application initialized successfully")
         } catch (_: Throwable) {
         }
@@ -289,6 +293,12 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory {
         return buildImageLoader(applicationContext)
     }
 
+    private val trimCleanupExecutor by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "cs-trim-cleanup").apply { isDaemon = true }
+        }
+    }
+
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
@@ -299,12 +309,14 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory {
                 "TrimMemory level=$level",
                 com.lagradost.cloudstream3.utils.telemetry.TelemetryService.Level.WARN
             )
-            val memCache = SingletonImageLoader.get(this).memoryCache
+            val memCache = if (com.lagradost.cloudstream3.utils.ImageLoader.isInitialized()) {
+                SingletonImageLoader.get(this).memoryCache
+            } else null
             when {
                 // Background LRU levels (ordered highest -> lowest; background values are >= 20, running levels < 20)
                 level >= TRIM_MEMORY_COMPLETE -> {
                     memCache?.clear()
-                    thread(start = true, isDaemon = true, name = "TrimMemoryCritical") {
+                    trimCleanupExecutor.execute {
                         com.lagradost.cloudstream3.utils.SystemMemoryOptimizer.reclaimBackgroundMemory(
                             this@CloudStreamApp,
                             force = true,
@@ -314,7 +326,7 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory {
                 }
                 level >= TRIM_MEMORY_MODERATE -> {
                     memCache?.trimToSize((memCache.size / 2).coerceAtLeast(0L))
-                    thread(start = true, isDaemon = true, name = "TrimMemoryModerate") {
+                    trimCleanupExecutor.execute {
                         com.lagradost.cloudstream3.utils.SystemMemoryOptimizer.reclaimBackgroundMemory(
                             this@CloudStreamApp,
                             force = false,
@@ -323,19 +335,19 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory {
                     }
                 }
                 level >= TRIM_MEMORY_BACKGROUND -> {
-                    thread(start = true, isDaemon = true, name = "BackgroundScoreFlush") {
+                    trimCleanupExecutor.execute {
                         com.lagradost.cloudstream3.domain.engine.OnDeviceNsfwClassifier.flushScoresToDisk(this)
                     }
                 }
                 level >= TRIM_MEMORY_UI_HIDDEN -> {
-                    thread(start = true, isDaemon = true, name = "BackgroundScoreFlush") {
+                    trimCleanupExecutor.execute {
                         com.lagradost.cloudstream3.domain.engine.OnDeviceNsfwClassifier.flushScoresToDisk(this)
                     }
                 }
-                // Foreground running levels (values 5..15): keep cached posters intact during normal scrolling!
+                // Foreground running levels (values 5..15): keep cached posters & HTTP sockets intact during scrolling!
                 level >= TRIM_MEMORY_RUNNING_CRITICAL -> {
                     memCache?.trimToSize((memCache.size / 2).coerceAtLeast(0L))
-                    thread(start = true, isDaemon = true, name = "TrimMemoryRunningCritical") {
+                    trimCleanupExecutor.execute {
                         com.lagradost.cloudstream3.utils.SystemMemoryOptimizer.reclaimBackgroundMemory(
                             this@CloudStreamApp,
                             force = false,
@@ -344,12 +356,11 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory {
                     }
                 }
                 level >= TRIM_MEMORY_RUNNING_LOW -> {
-                    thread(start = true, isDaemon = true, name = "TrimMemoryRunningLow") {
-                        com.lagradost.cloudstream3.utils.SystemMemoryOptimizer.reclaimBackgroundMemory(
-                            this@CloudStreamApp,
-                            force = false,
-                            trimImageCache = false
-                        )
+                    // Gently trim only if bitmap cache is large; never evict active HTTP keep-alive sockets in foreground
+                    memCache?.let { mc ->
+                        if (mc.size > mc.maxSize / 2) {
+                            mc.trimToSize((mc.maxSize * 3L / 4L).coerceAtLeast(0L))
+                        }
                     }
                 }
                 level >= TRIM_MEMORY_RUNNING_MODERATE -> {
@@ -369,8 +380,10 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory {
                 "onLowMemory triggered",
                 com.lagradost.cloudstream3.utils.telemetry.TelemetryService.Level.FATAL
             )
-            SingletonImageLoader.get(this).memoryCache?.clear()
-            thread(start = true, isDaemon = true, name = "LowMemoryCleanup") {
+            if (com.lagradost.cloudstream3.utils.ImageLoader.isInitialized()) {
+                SingletonImageLoader.get(this).memoryCache?.clear()
+            }
+            trimCleanupExecutor.execute {
                 com.lagradost.cloudstream3.utils.SystemMemoryOptimizer.reclaimBackgroundMemory(
                     this@CloudStreamApp,
                     force = true,

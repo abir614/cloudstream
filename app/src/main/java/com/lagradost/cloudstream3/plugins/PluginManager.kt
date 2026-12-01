@@ -690,11 +690,6 @@ object PluginManager {
             // Sets with the proper version
             setPluginData(data.copy(version = version))
 
-            if (plugins.containsKey(filePath) || plugins.containsKey(canonicalPath)) {
-                Log.i(TAG, "Plugin with name $name already exists")
-                return true
-            }
-
             pluginInstance.filename = file.absolutePath
             if (manifest.requiresResources) {
                 Log.d(TAG, "Loading resources for ${data.internalName}")
@@ -711,9 +706,19 @@ object PluginManager {
                     context.resources.configuration
                 )
             }
+
+            var alreadyLoaded = false
             synchronized(plugins) {
-                plugins[filePath] = pluginInstance
-                plugins[canonicalPath] = pluginInstance
+                if (plugins.containsKey(filePath) || plugins.containsKey(canonicalPath)) {
+                    alreadyLoaded = true
+                } else {
+                    plugins[filePath] = pluginInstance
+                    plugins[canonicalPath] = pluginInstance
+                }
+            }
+            if (alreadyLoaded) {
+                Log.i(TAG, "Plugin with name $name already exists")
+                return true
             }
             synchronized(classLoaders) {
                 classLoaders[loader] = pluginInstance
@@ -734,7 +739,6 @@ object PluginManager {
                 Thread.currentThread().contextClassLoader = originalClassLoader
             }
             Log.i(TAG, "Loaded plugin ${data.internalName} successfully (guarded in-process)")
-            currentlyLoading = null
             true
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to load $file: ${Log.getStackTraceString(e)}")
@@ -742,8 +746,9 @@ object PluginManager {
                 context.getString(R.string.plugin_load_fail).format(fileName),
                 Toast.LENGTH_LONG
             )
-            currentlyLoading = null
             false
+        } finally {
+            currentlyLoading = null
         }
     }
 

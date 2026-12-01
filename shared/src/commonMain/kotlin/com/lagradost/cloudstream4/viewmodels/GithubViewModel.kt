@@ -290,8 +290,8 @@ class GithubViewModel(
             contentType = remoteContentType
         )
 
-        // If on stable, only check that the display name matches
-        if (!prerelease && release.displayName == versionName) {
+        // If on stable, only check that the display name matches (normalizing optional 'v' prefix)
+        if (!prerelease && release.displayName.removePrefix("v") == versionName.removePrefix("v")) {
             updateState {
                 copy(dialog = baseDialog.copy(state = GithubUpdateDialogState.NoUpdateFound))
             }

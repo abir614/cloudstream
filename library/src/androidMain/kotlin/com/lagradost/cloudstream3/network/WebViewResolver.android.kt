@@ -219,9 +219,10 @@ actual class WebViewResolver actual constructor(
                          * */
                         return@runBlocking try {
                             when {
-                                blacklistedFiles.any { Url(webViewUrl).encodedPath.decodeURLPart().contains(it) } || webViewUrl.endsWith(
-                                    "/favicon.ico"
-                                ) -> WebResourceResponse(
+                                webViewUrl.startsWith("wss://", ignoreCase = true) ||
+                                    webViewUrl.startsWith("ws://", ignoreCase = true) ||
+                                    blacklistedFiles.any { Url(webViewUrl).encodedPath.decodeURLPart().contains(it) } ||
+                                    webViewUrl.endsWith("/favicon.ico") -> WebResourceResponse(
                                     "image/png",
                                     null,
                                     null

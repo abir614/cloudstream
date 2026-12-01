@@ -57,6 +57,9 @@
         <!-- Torrent clients -->
         <package android:name="org.proninyaroslav.libretorrent" />
         <package android:name="com.biglybt.android.client" />
+        <!-- Pre-release companion package visibility on Android 11+ -->
+        <package android:name="com.lagradost.cloudstream3.beta" />
+        <package android:name="com.lagradost.cloudstream3.prerelease" />
     </queries>
 
     <!-- Fixes android tv fuckery -->

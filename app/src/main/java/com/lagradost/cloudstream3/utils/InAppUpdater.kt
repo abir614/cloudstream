@@ -101,13 +101,18 @@ object InAppUpdater {
 
     private suspend fun extractExpectedSha256(
         assets: List<GithubAsset>,
-        targetAssetFileName: String
+        targetAssetFileName: String,
+        useCache: Boolean = true
     ): String? {
         val sumsAsset = assets.firstOrNull {
             it.name.equals("SHA256SUMS", ignoreCase = true) || it.name.equals("SHA256SUMS.txt", ignoreCase = true)
         } ?: return null
+        val cacheMins = if (useCache) 15 else 0
         return try {
-            val sumsText = githubClient.get(sumsAsset.browserDownloadUrl, cacheTime = 15, cacheUnit = TimeUnit.MINUTES).text
+            val sumsResp = githubClient.get(sumsAsset.browserDownloadUrl, cacheTime = cacheMins, cacheUnit = TimeUnit.MINUTES)
+            val sumsText = sumsResp.okhttpResponse.use { http ->
+                if (http.isSuccessful) sumsResp.text else null
+            } ?: return null
             if (sumsText.isBlank()) return null
 
             val sigAsset = assets.firstOrNull {
@@ -115,7 +120,10 @@ object InAppUpdater {
                 it.name.equals("SHA256SUMS.minisig", ignoreCase = true)
             }
             if (sigAsset != null) {
-                val sigText = githubClient.get(sigAsset.browserDownloadUrl, cacheTime = 15, cacheUnit = TimeUnit.MINUTES).text.trim()
+                val sigResp = githubClient.get(sigAsset.browserDownloadUrl, cacheTime = cacheMins, cacheUnit = TimeUnit.MINUTES)
+                val sigText = sigResp.okhttpResponse.use { http ->
+                    if (http.isSuccessful) sigResp.text.trim() else ""
+                }
                 val isValid = UpdateSecurityGate.verifyUpdateManifestSignature(sumsText, sigText)
                 if (!isValid) {
                     Log.e(LOG_TAG, "Ed25519 signature verification failed for SHA256SUMS manifest!")
@@ -164,7 +172,7 @@ object InAppUpdater {
         }
     }
 
-    private fun extractVersionFromFileName(fileName: String): String {
+    internal fun extractVersionFromFileName(fileName: String): String {
         val semver = Regex("""(\d+\.\d+\.\d+)""").find(fileName)?.value
         if (semver != null) return semver
         val count = Regex("""(?:v|r|-)(\d+)(?:\.apk|-)""").find(fileName)?.groupValues?.getOrNull(1)
@@ -223,7 +231,7 @@ object InAppUpdater {
         // Rate-limit proof CDN fallback: Fetches release.json directly with 0 rate limits
         if (found == null) {
             val cdnUrls = listOf(
-                "https://github.com/$GITHUB_USER_NAME/$GITHUB_REPO/releases/download/latest/release.json",
+                "https://github.com/$GITHUB_USER_NAME/$GITHUB_REPO/releases/latest/download/release.json",
                 "https://raw.githubusercontent.com/$GITHUB_USER_NAME/$GITHUB_REPO/master/release.json"
             )
             for (cdnUrl in cdnUrls) {
@@ -293,7 +301,7 @@ object InAppUpdater {
         var found: GithubRelease? = null
 
         val releaseHttp = try {
-            githubClient.get(releaseUrl, headers = headers, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            githubClient.get(releaseUrl, headers = headers, cacheTime = 0)
         } catch (_: Throwable) {
             null
         }
@@ -352,7 +360,7 @@ object InAppUpdater {
         } else null
 
         val tagHttp = try {
-            githubClient.get(tagUrl, headers = headers, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            githubClient.get(tagUrl, headers = headers, cacheTime = 0)
         } catch (_: Throwable) {
             null
         }
@@ -378,7 +386,7 @@ object InAppUpdater {
             false
         }
 
-        val expectedSha256 = extractExpectedSha256(found.assets, foundAsset.name)
+        val expectedSha256 = extractExpectedSha256(found.assets, foundAsset.name, useCache = false)
         return Update(
             shouldUpdate,
             foundAsset.browserDownloadUrl,
@@ -428,92 +436,105 @@ object InAppUpdater {
         if (isPromptingResume.get()) return
         if (activity.isFinishing || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed)) return
         if (System.currentTimeMillis() - lastDismissedInstallPromptMs < 45_000L) return
-        val pending = getPendingInstall(activity) ?: return
-        val (apkFile, expectedSha256) = pending
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (!activity.packageManager.canRequestPackageInstalls()) {
-                return
-            }
-        }
+        val appCtx = activity.applicationContext ?: activity
+        ioSafe {
+            if (isPromptingResume.get()) return@ioSafe
+            val pending = getPendingInstall(appCtx) ?: return@ioSafe
+            val (apkFile, expectedSha256) = pending
 
-        val installedVersionCode = try {
-            val pInfo = activity.packageManager.getPackageInfo(activity.packageName, 0)
-            PackageInfoCompat.getLongVersionCode(pInfo)
-        } catch (_: Throwable) {
-            0L
-        }
-        val archivePkgInfo = try {
-            activity.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
-        } catch (_: Throwable) {
-            null
-        }
-        if (archivePkgInfo != null) {
-            val archiveVersionCode = PackageInfoCompat.getLongVersionCode(archivePkgInfo)
-            if (archiveVersionCode <= installedVersionCode) {
-                apkFile.delete()
-                clearPendingInstall(activity)
-                return
-            }
-        }
-
-        if (!isPromptingResume.compareAndSet(false, true)) return
-
-        activity.runOnUiThread {
-            try {
-                if (activity.isFinishing || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed)) {
-                    isPromptingResume.set(false)
-                    return@runOnUiThread
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (!appCtx.packageManager.canRequestPackageInstalls()) {
+                    return@ioSafe
                 }
-                AlertDialog.Builder(activity, R.style.AlertDialogCustom)
-                    .setTitle(R.string.install_ready_title)
-                    .setMessage(R.string.install_ready_message)
-                    .setPositiveButton(R.string.update) { _, _ ->
-                        ioSafe {
-                            try {
-                                UpdateSecurityGate.requestUpdateChallenge()
-                                val outcome = UpdateSecurityGate.verifyAndAuthorize(
-                                    activity, apkFile, expectedSha256
-                                )
-                                when (outcome) {
-                                    is UpdateSecurityGate.VerificationOutcome.Authorized -> {
-                                        val success = UpdateSecurityGate.executeInstallation(
-                                            activity, outcome.token
-                                        ) { authorizedFile ->
-                                            openApk(activity, authorizedFile)
+            }
+
+            val installedVersionCode = try {
+                val pInfo = appCtx.packageManager.getPackageInfo(appCtx.packageName, 0)
+                PackageInfoCompat.getLongVersionCode(pInfo)
+            } catch (_: Throwable) {
+                0L
+            }
+            val archivePkgInfo = try {
+                appCtx.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            } catch (_: Throwable) {
+                null
+            }
+            if (archivePkgInfo != null) {
+                val archiveVersionCode = PackageInfoCompat.getLongVersionCode(archivePkgInfo)
+                val isPrereleasePkg = BuildConfig.FLAVOR == "prerelease" ||
+                    appCtx.packageName.endsWith(".beta") ||
+                    appCtx.packageName.contains("prerelease")
+                val obsolete = if (isPrereleasePkg) {
+                    archiveVersionCode < installedVersionCode
+                } else {
+                    archiveVersionCode <= installedVersionCode
+                }
+                if (obsolete) {
+                    apkFile.delete()
+                    clearPendingInstall(appCtx)
+                    return@ioSafe
+                }
+            }
+
+            if (!isPromptingResume.compareAndSet(false, true)) return@ioSafe
+
+            activity.runOnUiThread {
+                try {
+                    if (activity.isFinishing || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed)) {
+                        isPromptingResume.set(false)
+                        return@runOnUiThread
+                    }
+                    AlertDialog.Builder(activity, R.style.AlertDialogCustom)
+                        .setTitle(R.string.install_ready_title)
+                        .setMessage(R.string.install_ready_message)
+                        .setPositiveButton(R.string.update) { _, _ ->
+                            ioSafe {
+                                try {
+                                    UpdateSecurityGate.requestUpdateChallenge()
+                                    val outcome = UpdateSecurityGate.verifyAndAuthorize(
+                                        activity, apkFile, expectedSha256
+                                    )
+                                    when (outcome) {
+                                        is UpdateSecurityGate.VerificationOutcome.Authorized -> {
+                                            val success = UpdateSecurityGate.executeInstallation(
+                                                activity, outcome.token
+                                            ) { authorizedFile ->
+                                                openApk(activity, authorizedFile)
+                                            }
+                                            if (success) {
+                                                clearPendingInstall(activity)
+                                            }
                                         }
-                                        if (success) {
+                                        is UpdateSecurityGate.VerificationOutcome.Rejected -> {
+                                            Log.e(LOG_TAG, "Pending update verification failed: ${outcome.reason}")
                                             clearPendingInstall(activity)
+                                            activity.runOnUiThread {
+                                                showToast(
+                                                    "Update verification failed: ${outcome.reason}",
+                                                    Toast.LENGTH_LONG
+                                                )
+                                            }
                                         }
                                     }
-                                    is UpdateSecurityGate.VerificationOutcome.Rejected -> {
-                                        Log.e(LOG_TAG, "Pending update verification failed: ${outcome.reason}")
-                                        clearPendingInstall(activity)
-                                        activity.runOnUiThread {
-                                            showToast(
-                                                "Update verification failed: ${outcome.reason}",
-                                                Toast.LENGTH_LONG
-                                            )
-                                        }
-                                    }
+                                } finally {
+                                    isPromptingResume.set(false)
                                 }
-                            } finally {
-                                isPromptingResume.set(false)
                             }
                         }
-                    }
-                    .setNegativeButton(R.string.cancel) { _, _ ->
-                        lastDismissedInstallPromptMs = System.currentTimeMillis()
-                        isPromptingResume.set(false)
-                    }
-                    .setOnDismissListener {
-                        isPromptingResume.set(false)
-                    }
-                    .show()
-                    .setDefaultFocus()
-            } catch (t: Throwable) {
-                logError(t)
-                isPromptingResume.set(false)
+                        .setNegativeButton(R.string.cancel) { _, _ ->
+                            lastDismissedInstallPromptMs = System.currentTimeMillis()
+                            isPromptingResume.set(false)
+                        }
+                        .setOnDismissListener {
+                            isPromptingResume.set(false)
+                        }
+                        .show()
+                        .setDefaultFocus()
+                } catch (t: Throwable) {
+                    logError(t)
+                    isPromptingResume.set(false)
+                }
             }
         }
     }
@@ -561,8 +582,11 @@ object InAppUpdater {
                         .setTitle(R.string.install_ready_title)
                         .setMessage(R.string.install_ready_message)
                         .setPositiveButton(R.string.update) { _, _ ->
-                            UpdateSecurityGate.executeInstallation(targetAct, outcome.token) { authorizedFile ->
+                            val success = UpdateSecurityGate.executeInstallation(targetAct, outcome.token) { authorizedFile ->
                                 openApk(targetAct, authorizedFile)
+                            }
+                            if (success) {
+                                clearPendingInstall(targetAct)
                             }
                         }
                         .setNegativeButton(R.string.cancel, null)
@@ -665,57 +689,62 @@ object InAppUpdater {
 
             val isInstalled = updateLock.withLock {
                 val response = githubClient.get(url)
-                val body = response.body
-                val totalBytes = body.contentLength()
-                var downloadedBytes = 0L
-                val buf = ByteArray(64 * 1024)
-                var lastUpdateMs = 0L
+                response.okhttpResponse.use { httpResp ->
+                    if (!httpResp.isSuccessful) {
+                        throw IOException("Failed to download update APK: HTTP ${httpResp.code}")
+                    }
+                    val body = httpResp.body
+                    val totalBytes = body.contentLength()
+                    var downloadedBytes = 0L
+                    val buf = ByteArray(64 * 1024)
+                    var lastUpdateMs = 0L
 
-                downloadedFile.outputStream().use { fileOut ->
-                    body.byteStream().use { netIn ->
-                        var read: Int
-                        while (netIn.read(buf).also { read = it } != -1) {
-                            fileOut.write(buf, 0, read)
-                            downloadedBytes += read
+                    downloadedFile.outputStream().use { fileOut ->
+                        body.byteStream().use { netIn ->
+                            var read: Int
+                            while (netIn.read(buf).also { read = it } != -1) {
+                                fileOut.write(buf, 0, read)
+                                downloadedBytes += read
 
-                            val now = System.currentTimeMillis()
-                            if (now - lastUpdateMs >= 120 || (totalBytes > 0 && downloadedBytes == totalBytes)) {
-                                lastUpdateMs = now
-                                val percent = if (totalBytes > 0) {
-                                    ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
-                                } else 0
-                                val downloadedMb = downloadedBytes.toDouble() / (1024.0 * 1024.0)
-                                val totalMb = totalBytes.toDouble() / (1024.0 * 1024.0)
-                                val progressStr = if (totalBytes > 0) {
-                                    String.format(Locale.ROOT, "%.1f MB / %.1f MB (%d%%)", downloadedMb, totalMb, percent)
-                                } else {
-                                    String.format(Locale.ROOT, "%.1f MB", downloadedMb)
-                                }
+                                val now = System.currentTimeMillis()
+                                if (now - lastUpdateMs >= 120 || (totalBytes > 0 && downloadedBytes == totalBytes)) {
+                                    lastUpdateMs = now
+                                    val percent = if (totalBytes > 0) {
+                                        ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+                                    } else 0
+                                    val downloadedMb = downloadedBytes.toDouble() / (1024.0 * 1024.0)
+                                    val totalMb = totalBytes.toDouble() / (1024.0 * 1024.0)
+                                    val progressStr = if (totalBytes > 0) {
+                                        String.format(Locale.ROOT, "%.1f MB / %.1f MB (%d%%)", downloadedMb, totalMb, percent)
+                                    } else {
+                                        String.format(Locale.ROOT, "%.1f MB", downloadedMb)
+                                    }
 
-                                notificationManager?.notify(
-                                    PackageInstallerService.UPDATE_NOTIFICATION_ID,
-                                    notifBuilder
-                                        .setContentText(progressStr)
-                                        .setProgress(100, percent, totalBytes <= 0)
-                                        .build()
-                                )
+                                    notificationManager?.notify(
+                                        PackageInstallerService.UPDATE_NOTIFICATION_ID,
+                                        notifBuilder
+                                            .setContentText(progressStr)
+                                            .setProgress(100, percent, totalBytes <= 0)
+                                            .build()
+                                    )
 
-                                runOnUiThread {
-                                    try {
-                                        if (progressDialog?.isShowing == true) {
-                                            if (totalBytes > 0) {
-                                                progressBar.isIndeterminate = false
-                                                progressBar.progress = percent
-                                            } else {
-                                                progressBar.isIndeterminate = true
+                                    runOnUiThread {
+                                        try {
+                                            if (progressDialog?.isShowing == true) {
+                                                if (totalBytes > 0) {
+                                                    progressBar.isIndeterminate = false
+                                                    progressBar.progress = percent
+                                                } else {
+                                                    progressBar.isIndeterminate = true
+                                                }
+                                                progressText.text = progressStr
                                             }
-                                            progressText.text = progressStr
-                                        }
-                                    } catch (_: Throwable) {}
+                                        } catch (_: Throwable) {}
+                                    }
                                 }
                             }
+                            fileOut.flush()
                         }
-                        fileOut.flush()
                     }
                 }
 
@@ -776,11 +805,13 @@ object InAppUpdater {
 
     private fun openApk(context: Context, file: File) = safe {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-            setPendingInstall(context, file, null)
+            val existingSha = PreferenceManager.getDefaultSharedPreferences(context)
+                .getString(PREF_KEY_PENDING_UPDATE_SHA256, null)
+            setPendingInstall(context, file, existingSha)
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
+            safe { context.startActivity(intent) }
             return@safe
         }
         val contentUri = FileProvider.getUriForFile(
@@ -943,12 +974,17 @@ object InAppUpdater {
 
     private fun isMiUi(): Boolean = !getSystemProperty("ro.miui.ui.version.name").isNullOrEmpty()
 
-    private fun getSystemProperty(propName: String): String? = try {
-        val p = Runtime.getRuntime().exec("getprop $propName")
-        BufferedReader(InputStreamReader(p.inputStream), 1024).use {
-            it.readLine()
+    private fun getSystemProperty(propName: String): String? {
+        var process: Process? = null
+        return try {
+            process = Runtime.getRuntime().exec(arrayOf("getprop", propName))
+            BufferedReader(InputStreamReader(process.inputStream), 1024).use {
+                it.readLine()
+            }
+        } catch (_: IOException) {
+            null
+        } finally {
+            try { process?.destroy() } catch (_: Throwable) {}
         }
-    } catch (_: IOException) {
-        null
     }
 }

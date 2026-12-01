@@ -135,6 +135,14 @@ object DeviceProfile {
     private var cachedZramSwapMb: Long? = null
     @Volatile
     private var cachedCapabilities: DeviceCapabilities? = null
+    @Volatile
+    private var cachedHasBrokenGpu: Boolean? = null
+    @Volatile
+    private var cachedIsCapableSoc: Boolean? = null
+    @Volatile
+    private var cachedUltraPotatoResult: Boolean? = null
+    @Volatile
+    private var cachedUltraPotatoTimeMs: Long = 0L
 
     fun tier(ctx: Context): DeviceTier {
         val override = try {
@@ -302,6 +310,7 @@ object DeviceProfile {
         val isLowMem = mi.lowMemory || availMb < 150L || freeHeapMb < 18L
         val hasBrokenGpu = hasBrokenHardwareGpu()
 
+        val appTier = tier(appContext)
         return when {
             // Tier 1: Severe resource starvation (<150MB free RAM, <18MB free JVM heap, or Android lowMemory signal)
             isLowMem -> DynamicResourceBudget(
@@ -311,7 +320,7 @@ object DeviceProfile {
                 cpuCores = cores,
                 isLowMemory = true,
                 isLowEnd = true,
-                viewportPreloadCount = 4,
+                viewportPreloadCount = 6,
                 preloaderConcurrency = 1,
                 pacingDelayMs = 30L,
                 useRgb565 = true,
@@ -325,27 +334,27 @@ object DeviceProfile {
                 cpuCores = cores,
                 isLowMemory = false,
                 isLowEnd = true,
-                viewportPreloadCount = if (isPotato) 10 else 14,
-                preloaderConcurrency = if (cores >= 4) 4 else 2,
+                viewportPreloadCount = if (isPotato) 8 else 10,
+                preloaderConcurrency = if (cores >= 4) 3 else 2,
                 pacingDelayMs = if (isPotato && cores < 4) 15L else 0L,
                 useRgb565 = true,
                 allowHardwareBitmaps = false
             )
-            // Tier 3: Mid-tier devices (e.g. 4-6GB RAM)
-            totalMb <= 6000L -> DynamicResourceBudget(
+            // Tier 4: High-end flagship devices (explicit HIGH profile or 7GB+ RAM)
+            appTier == DeviceTier.HIGH || totalMb > 6000L -> DynamicResourceBudget(
                 availRamMb = availMb,
                 totalRamMb = totalMb,
                 freeHeapMb = freeHeapMb,
                 cpuCores = cores,
                 isLowMemory = false,
                 isLowEnd = false,
-                viewportPreloadCount = 12,
-                preloaderConcurrency = cores.coerceIn(8, 12),
+                viewportPreloadCount = 18,
+                preloaderConcurrency = cores.coerceIn(12, 20),
                 pacingDelayMs = 0L,
                 useRgb565 = false,
                 allowHardwareBitmaps = !hasBrokenGpu
             )
-            // Tier 4: High-end flagship devices (8GB+ RAM, multi-core flagship SoC)
+            // Tier 3: Mid-tier devices (e.g. 3-6GB RAM)
             else -> DynamicResourceBudget(
                 availRamMb = availMb,
                 totalRamMb = totalMb,
@@ -353,8 +362,8 @@ object DeviceProfile {
                 cpuCores = cores,
                 isLowMemory = false,
                 isLowEnd = false,
-                viewportPreloadCount = 16,
-                preloaderConcurrency = cores.coerceIn(12, 20),
+                viewportPreloadCount = 14,
+                preloaderConcurrency = cores.coerceIn(8, 12),
                 pacingDelayMs = 0L,
                 useRgb565 = false,
                 allowHardwareBitmaps = !hasBrokenGpu
@@ -526,22 +535,40 @@ object DeviceProfile {
         val info = try {
             val file = File("/proc/cpuinfo")
             if (file.exists() && file.canRead()) {
-                var res = ""
+                var hardware = ""
+                var modelName = ""
+                var features = ""
                 file.useLines { lines ->
                     for (line in lines) {
-                        if (line.startsWith("Hardware", ignoreCase = true) || line.startsWith("model name", ignoreCase = true)) {
-                            val parts = line.split(":")
-                            if (parts.size >= 2) {
-                                val candidate = parts[1].trim()
-                                if (candidate.isNotEmpty()) {
-                                    res = candidate
-                                    break
-                                }
+                        when {
+                            hardware.isEmpty() && line.startsWith("Hardware", ignoreCase = true) -> {
+                                hardware = line.substringAfter(":", "").trim()
                             }
+                            modelName.isEmpty() && line.startsWith("model name", ignoreCase = true) -> {
+                                modelName = line.substringAfter(":", "").trim()
+                            }
+                            features.isEmpty() && line.startsWith("Features", ignoreCase = true) -> {
+                                features = line.substringAfter(":", "").trim()
+                            }
+                        }
+                        if (hardware.isNotEmpty() && modelName.isNotEmpty() && features.isNotEmpty()) {
+                            break
                         }
                     }
                 }
-                res
+                val primary = hardware.ifEmpty { modelName }
+                buildString {
+                    append(primary)
+                    if (hardware.isNotEmpty() && modelName.isNotEmpty() && !hardware.equals(modelName, ignoreCase = true)) {
+                        if (isNotEmpty()) append(" ")
+                        append(modelName)
+                    }
+                    if (features.isNotEmpty()) {
+                        if (isNotEmpty()) append(" | ")
+                        append("features: ")
+                        append(features)
+                    }
+                }
             } else {
                 ""
             }
@@ -570,6 +597,7 @@ object DeviceProfile {
     }
 
     fun hasBrokenHardwareGpu(): Boolean {
+        cachedHasBrokenGpu?.let { return it }
         val (target, tokens, isAllwinnerPlatform) = buildSocDescriptor()
 
         val brokenGpuPatterns = listOf(
@@ -582,7 +610,19 @@ object DeviceProfile {
         )
         return brokenGpuPatterns.any { pattern ->
             matchesChip(pattern, target, tokens, isAllwinnerPlatform)
+        }.also { cachedHasBrokenGpu = it }
+    }
+
+    private fun isCapableSoCStatic(): Boolean {
+        cachedIsCapableSoc?.let { return it }
+        val (socIdentifier, socTokens, isAllwinnerPlatform) = buildSocDescriptor()
+        val capable = KNOWN_FLAGSHIP_CHIPS.any { pattern ->
+            matchesChip(pattern, socIdentifier, socTokens, isAllwinnerPlatform)
+        } || KNOWN_MID_CHIPS.any { pattern ->
+            matchesChip(pattern, socIdentifier, socTokens, isAllwinnerPlatform)
         }
+        cachedIsCapableSoc = capable
+        return capable
     }
 
     fun resetCache() {
@@ -591,6 +631,10 @@ object DeviceProfile {
             cachedOverride = null
             cachedBatteryRestricted = null
             cachedCapabilities = null
+            cachedHasBrokenGpu = null
+            cachedIsCapableSoc = null
+            cachedUltraPotatoResult = null
+            cachedUltraPotatoTimeMs = 0L
         }
     }
 
@@ -870,10 +914,19 @@ object DeviceProfile {
 
     fun isUltraPotato(ctx: Context?): Boolean {
         if (ctx == null) return false
+        val now = System.nanoTime() / 1_000_000L
+        val cached = cachedUltraPotatoResult
+        if (cached != null && (now - cachedUltraPotatoTimeMs) in 0L..999L) {
+            return cached
+        }
         val totalMb = getTotalRamMb(ctx)
 
         // 1. Extreme physical memory starvation: <= 1024MB RAM is always ultra-potato
-        if (totalMb <= 1024) return true
+        if (totalMb <= 1024) {
+            cachedUltraPotatoResult = true
+            cachedUltraPotatoTimeMs = now
+            return true
+        }
 
         val swapMb = getZramSwapMb()
         val am = try {
@@ -891,36 +944,26 @@ object DeviceProfile {
 
         // 2. Hardware capability check: A device with capable hardware (flagship, mid-tier SoC,
         // or 64-bit multi-core CPU with >= 1.8GB RAM) is NEVER an ultra-potato, regardless of kernel age.
-        // An older kernel alone does not justify demoting capable hardware.
         val cores = Runtime.getRuntime().availableProcessors()
         val has64Bit = try { Build.SUPPORTED_64_BIT_ABIS?.isNotEmpty() ?: true } catch (_: Throwable) { true }
-
-        val (socIdentifier, socTokens, isAllwinnerPlatform) = buildSocDescriptor()
-
-        val isCapableSoC = KNOWN_FLAGSHIP_CHIPS.any { pattern ->
-            matchesChip(pattern, socIdentifier, socTokens, isAllwinnerPlatform)
-        } || KNOWN_MID_CHIPS.any { pattern ->
-            matchesChip(pattern, socIdentifier, socTokens, isAllwinnerPlatform)
-        }
+        val isCapableSoC = isCapableSoCStatic()
 
         val spoofedRam = isSpoofedHighRam(totalMb, has64Bit, availMb, memoryClassMb)
 
-        // Kernel-spoofed RAM on constrained 32-bit SoCs with known weak GPUs / tight free RAM / small heap
-        if (spoofedRam && !isCapableSoC && (hasBrokenHardwareGpu() || availMb < 900L || memoryClassMb <= 192 || isLowRam)) {
-            return true
+        val result = when {
+            // Kernel-spoofed RAM on constrained 32-bit SoCs with known weak GPUs / tight free RAM / small heap
+            spoofedRam && !isCapableSoC && (hasBrokenHardwareGpu() || availMb < 900L || memoryClassMb <= 192 || isLowRam) -> true
+            isCapableSoC || (!spoofedRam && totalMb >= 1800 && has64Bit && cores >= 4) -> false
+            else -> {
+                val isLegacyKernel = isLegacyLinuxKernel()
+                val isConstrainedRam = (isLowRam && totalMb <= 1536) || (totalMb <= 1536 && swapMb == 0L)
+                val isLegacyWeakHardware = isLegacyKernel && (totalMb <= 1536 || !has64Bit || cores < 4)
+                isConstrainedRam || isLegacyWeakHardware
+            }
         }
-
-        if (isCapableSoC || (!spoofedRam && totalMb >= 1800 && has64Bit && cores >= 4)) {
-            return false
-        }
-
-        // 3. Hardware + Kernel combination: An older kernel (< 4.9) only triggers ultra-potato
-        // when the hardware itself is also constrained (e.g. <= 1536MB RAM, 32-bit only, or < 4 cores).
-        val isLegacyKernel = isLegacyLinuxKernel()
-        val isConstrainedRam = (isLowRam && totalMb <= 1536) || (totalMb <= 1536 && swapMb == 0L)
-        val isLegacyWeakHardware = isLegacyKernel && (totalMb <= 1536 || !has64Bit || cores < 4)
-
-        return isConstrainedRam || isLegacyWeakHardware
+        cachedUltraPotatoResult = result
+        cachedUltraPotatoTimeMs = now
+        return result
     }
 
     fun getSearchConcurrency(ctx: Context?): Int {

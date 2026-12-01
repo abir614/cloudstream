@@ -65,14 +65,18 @@ object UpdateNetworkClient {
         .add("*.github.com",            "sha256/WoiWRyIOVNa9ihaBciRSC7XHjliYS9VwUGOIud4PB18=")
         .add("raw.githubusercontent.com","sha256/WoiWRyIOVNa9ihaBciRSC7XHjliYS9VwUGOIud4PB18=")
         .add("*.githubusercontent.com",  "sha256/WoiWRyIOVNa9ihaBciRSC7XHjliYS9VwUGOIud4PB18=")
-        // Sectigo Public Server Authentication CA DV E36 (active intermediate CA for github.com)
+        // Sectigo Public Server Authentication CA DV E36 (active intermediate CA for github.com / CDN)
         .add("api.github.com",          "sha256/ZSagvDzjltLkewXEBuDxIzpW/dpVw1Juvvmd0hhkzdY=")
         .add("github.com",              "sha256/ZSagvDzjltLkewXEBuDxIzpW/dpVw1Juvvmd0hhkzdY=")
         .add("*.github.com",            "sha256/ZSagvDzjltLkewXEBuDxIzpW/dpVw1Juvvmd0hhkzdY=")
-        // USERTrust ECC / Sectigo Root E46 (active root CA for github.com)
+        .add("raw.githubusercontent.com","sha256/ZSagvDzjltLkewXEBuDxIzpW/dpVw1Juvvmd0hhkzdY=")
+        .add("*.githubusercontent.com",  "sha256/ZSagvDzjltLkewXEBuDxIzpW/dpVw1Juvvmd0hhkzdY=")
+        // USERTrust ECC / Sectigo Root E46 (active root CA for github.com / CDN)
         .add("api.github.com",          "sha256/sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=")
         .add("github.com",              "sha256/sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=")
         .add("*.github.com",            "sha256/sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=")
+        .add("raw.githubusercontent.com","sha256/sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=")
+        .add("*.githubusercontent.com",  "sha256/sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=")
         // Let's Encrypt / ISRG Root X1 (active CA for raw.githubusercontent.com and objects.githubusercontent.com)
         .add("raw.githubusercontent.com","sha256/LoMHBotttiDko50Gi13uXW71eIy7LAttI+rYT8wXF4w=")
         .add("*.githubusercontent.com",  "sha256/LoMHBotttiDko50Gi13uXW71eIy7LAttI+rYT8wXF4w=")
@@ -89,6 +93,9 @@ object UpdateNetworkClient {
      * Pin rotation is intentionally a hard failure to prevent supply-chain MITM attacks.
      */
     val okHttpClient: OkHttpClient by lazy {
+        com.lagradost.cloudstream3.mvvm.safe {
+            java.security.Security.insertProviderAt(org.conscrypt.Conscrypt.newProvider(), 1)
+        }
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)

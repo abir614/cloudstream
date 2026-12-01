@@ -753,14 +753,16 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                         val scrollParent = binding.homeApiHolder
 
                         if (view == null) {
-                            scrollParent.isVisible = false
+                            if (scrollParent.isVisible) scrollParent.isVisible = false
                         } else {
                             view.getLocationInWindow(locRect)
                             val yTranslation = locRect[1].toFloat() - headerOffsetPx
-                            scrollParent.isVisible = true
-                            scrollParent.translationY = yTranslation
+                            if (!scrollParent.isVisible) scrollParent.isVisible = true
+                            if (scrollParent.translationY != yTranslation) {
+                                scrollParent.translationY = yTranslation
+                            }
 
-                            if (isLayout(TV) && binding.homeClock.isVisible) {
+                            if (isLayout(TV) && binding.homeClock.isVisible && binding.homeClock.translationY != yTranslation) {
                                 binding.homeClock.translationY = yTranslation
                             }
                         }

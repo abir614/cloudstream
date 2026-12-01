@@ -294,8 +294,33 @@ object UpdateSecurityGate {
             return false
         }
 
-        var executed = false
         try {
+            // Re-verify file digest right before install handoff to prevent TOCTOU tampering on staging disk
+            val file = token.authorizedFile
+            if (!file.exists() || !file.isFile) {
+                Log.e(TAG, "Authorized update APK missing prior to execution: ${file.absolutePath}")
+                return false
+            }
+            val currentHash = try {
+                val md = MessageDigest.getInstance("SHA-256")
+                FileInputStream(file).use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    var read: Int
+                    while (input.read(buf).also { read = it } != -1) {
+                        md.update(buf, 0, read)
+                    }
+                }
+                md.digest().joinToString("") { "%02x".format(it) }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed pre-execution TOCTOU hash check: ${t.message}")
+                return false
+            }
+            if (!currentHash.equals(token.fileHash, ignoreCase = true)) {
+                Log.e(TAG, "TOCTOU integrity violation before install: expected ${token.fileHash}, got $currentHash")
+                purgeFile(file)
+                return false
+            }
+
             // Android 8.0+ (Oreo, API 26+) Unknown Sources Permission Check
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (!context.packageManager.canRequestPackageInstalls()) {
@@ -306,20 +331,21 @@ object UpdateSecurityGate {
                     ).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    context.startActivity(settingsIntent)
+                    try {
+                        context.startActivity(settingsIntent)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Unable to open unknown sources settings: ${e.message}")
+                    }
                     return false
                 }
             }
 
             // Run installer action
-            onExecuteInstall(token.authorizedFile)
-            executed = true
+            onExecuteInstall(file)
             return true
         } finally {
-            // Relock gate immediately after execution
-            if (executed) {
-                lockGate()
-            }
+            // Relock gate unconditionally after execution or failure
+            lockGate()
         }
     }
 
@@ -472,19 +498,23 @@ object UpdateSecurityGate {
             )
         }
 
-        val isPrerelease = actualPkg.contains("prerelease") || expectedPkg.contains("prerelease") || BuildConfig.FLAVOR == "prerelease"
-        if (!isPrerelease && apkVersion < installedVersion) {
+        val isPrerelease = actualPkg.contains("prerelease") ||
+            expectedPkg.contains("prerelease") ||
+            actualPkg.endsWith(".beta") ||
+            expectedPkg.endsWith(".beta") ||
+            BuildConfig.FLAVOR == "prerelease"
+        val isRollback = if (isPrerelease) apkVersion < installedVersion else apkVersion <= installedVersion
+        if (isRollback) {
             return InternalVerificationResult(
                 false, "", "",
-                "Anti-rollback violation: APK version $apkVersion < installed $installedVersion"
+                "Anti-rollback violation: APK version $apkVersion ${if (isPrerelease) "<" else "<="} installed $installedVersion"
             )
         }
 
         val normExpectedCert = expectedCert.replace(":", "").lowercase()
         val normActualCert = actualCert.replace(":", "").lowercase()
-        val isPermanentCert = normActualCert == PERMANENT_REPO_CERT_SHA256
 
-        if (normExpectedCert != normActualCert && !isPermanentCert) {
+        if (normExpectedCert != normActualCert) {
             return InternalVerificationResult(
                 false, "", "",
                 "Certificate fingerprint mismatch: APK signing key differs from installed app."

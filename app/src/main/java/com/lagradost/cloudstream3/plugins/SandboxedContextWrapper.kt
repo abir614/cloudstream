@@ -3,6 +3,7 @@ package com.lagradost.cloudstream3.plugins
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabase.CursorFactory
 import android.database.DatabaseErrorHandler
@@ -164,6 +165,26 @@ class SandboxedContextWrapper(
         return dir
     }
 
+    override fun getNoBackupFilesDir(): File {
+        val dir = File(sandboxDir, "no_backup")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    override fun getCodeCacheDir(): File {
+        val dir = File(sandboxCacheDir, "code_cache")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    override fun createDeviceProtectedStorageContext(): Context {
+        return this
+    }
+
+    override fun createConfigurationContext(overrideConfiguration: Configuration): Context {
+        return SandboxedContextWrapper(super.createConfigurationContext(overrideConfiguration), pluginName)
+    }
+
     override fun getDir(name: String, mode: Int): File {
         sanitizePathSegment(name)
         val dir = File(sandboxDir, name)
@@ -173,7 +194,8 @@ class SandboxedContextWrapper(
     }
 
     override fun getExternalFilesDir(type: String?): File? {
-        val baseExt = hostContext.getExternalFilesDir(type) ?: return getFilesDir()
+        val safeType = type?.let { sanitizePathSegment(it) }
+        val baseExt = hostContext.getExternalFilesDir(safeType) ?: return getFilesDir()
         val dir = File(baseExt, "plugin_sandboxes/$sanitizedName")
         if (!dir.exists()) dir.mkdirs()
         return dir
@@ -186,7 +208,7 @@ class SandboxedContextWrapper(
         return dir
     }
 
-    override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+    private fun resolveSandboxPrefsName(name: String): String {
         sanitizePathSegment(name)
         val lower = name.lowercase()
         if (lower.contains("cs_secure") ||
@@ -198,8 +220,24 @@ class SandboxedContextWrapper(
         // If a plugin accesses the default SDK host preferences ("rebuild_preference"),
         // safely redirect it to the plugin's own namespaced preferences file so SDK setKey/getKey works seamlessly!
         val targetName = if (lower == "rebuild_preference") "default_prefs" else name
+        return "cs_plugin_${sanitizedName}_$targetName"
+    }
+
+    override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
         // Namespace SharedPreferences so plugins cannot overwrite host or other plugin settings
-        return hostContext.getSharedPreferences("cs_plugin_${sanitizedName}_$targetName", mode)
+        return hostContext.getSharedPreferences(resolveSandboxPrefsName(name), mode)
+    }
+
+    override fun deleteSharedPreferences(name: String): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            hostContext.deleteSharedPreferences(resolveSandboxPrefsName(name))
+        } else {
+            false
+        }
+    }
+
+    override fun moveSharedPreferencesFrom(sourceContext: Context, name: String): Boolean {
+        return false
     }
 
     private fun assertSafeDatabaseName(name: String) {

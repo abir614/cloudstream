@@ -12,8 +12,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.PendingIntentCompat
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.R
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream3.network.UpdateNetworkClient
 import com.lagradost.cloudstream3.utils.ApkInstaller
 import com.lagradost.cloudstream3.utils.AppContextUtils.createNotificationChannel
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
@@ -83,7 +83,12 @@ class PackageInstallerService : Service() {
                     ApkInstaller.InstallProgressStatus.Downloading
                 )
 
-                app.get(url).okhttpResponse.use { httpResponse ->
+                UpdateNetworkClient.requests.get(url).okhttpResponse.use { httpResponse ->
+                    if (!httpResponse.isSuccessful) {
+                        Log.e("PackageInstallerService", "Update download failed: HTTP ${httpResponse.code}")
+                        updateNotificationProgress(0f, ApkInstaller.InstallProgressStatus.Failed)
+                        return false
+                    }
                     val body = httpResponse.body
                     val totalSize = body.contentLength()
                     var currentSize = 0L
@@ -147,6 +152,9 @@ class PackageInstallerService : Service() {
                         }
                     }
                 }
+                if (installSuccessful) {
+                    InAppUpdater.clearPendingInstall(this@PackageInstallerService)
+                }
                 installSuccessful
             }
             return success
@@ -200,11 +208,9 @@ class PackageInstallerService : Service() {
         val url = intent?.getStringExtra(EXTRA_URL) ?: return START_NOT_STICKY
         val expectedSha256 = intent.getStringExtra(EXTRA_EXPECTED_SHA256)
         ioSafe {
-            downloadUpdate(url, expectedSha256)
-            // Close the service after the update is done
-            // If no sleep then the install prompt may not appear and the notification
-            // will disappear instantly
-            delay(60_000)
+            val ok = downloadUpdate(url, expectedSha256)
+            // Keep service alive briefly so install prompt can launch or user sees failure notification
+            delay(if (ok) 60_000 else 5_000)
             this@PackageInstallerService.stopSelf()
         }
         return START_NOT_STICKY

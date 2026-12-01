@@ -2,8 +2,10 @@ package com.lagradost.cloudstream3.network
 
 import androidx.annotation.AnyThread
 import com.lagradost.cloudstream3.app
+import com.lagradost.nicehttp.Requests.Companion.await
 import com.lagradost.nicehttp.cookies
 import kotlinx.coroutines.runBlocking
+import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -18,29 +20,57 @@ import java.util.concurrent.ConcurrentHashMap
 class DdosGuardKiller(private val alwaysBypass: Boolean) : Interceptor {
     val savedCookiesMap: MutableMap<String, Map<String, String>> = ConcurrentHashMap()
 
+    @Volatile
     private var ddosBypassPath: String? = null
+
+    // Dedicated Dispatcher sharing app.baseClient's pool/DNS so bypass calls never deadlock maxRequestsPerHost
+    private val bypassClient by lazy {
+        app.baseClient.newBuilder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 16
+            })
+            .build()
+    }
+
+    private val bypassRequests by lazy {
+        com.lagradost.nicehttp.Requests(bypassClient).apply {
+            defaultHeaders = app.defaultHeaders
+        }
+    }
 
     override fun intercept(chain: Interceptor.Chain): Response = runBlocking {
         val request = chain.request()
-        if (alwaysBypass) return@runBlocking bypassDdosGuard(request)
+        if (alwaysBypass) {
+            val resp = bypassDdosGuard(request)
+            if (resp.code == 403) {
+                resp.close()
+                savedCookiesMap.remove(request.url.host)
+                return@runBlocking bypassDdosGuard(request)
+            }
+            return@runBlocking resp
+        }
 
         val response = chain.proceed(request)
         return@runBlocking if (response.code == 403) {
             response.close()
+            savedCookiesMap.remove(request.url.host)
             bypassDdosGuard(request)
         } else response
     }
 
     private suspend fun bypassDdosGuard(request: Request): Response {
-        ddosBypassPath = ddosBypassPath ?: Regex("'(.*?)'").find(
-            app.get(
-                "https://check.ddos-guard.net/check.js"
-            ).text
-        )?.groupValues?.getOrNull(1)?.takeIf { candidate ->
-            // Prevent authority/userinfo injection (e.g. "//evil.com", "@evil.com")
-            candidate.startsWith("/") && !candidate.startsWith("//") &&
-                !candidate.contains("@") && !candidate.contains("..") &&
-                candidate.none { it.isWhitespace() }
+        val existingPath = ddosBypassPath
+        if (existingPath == null) {
+            val jsText = bypassRequests.get("https://check.ddos-guard.net/check.js").let { resp ->
+                resp.okhttpResponse.use { resp.text }
+            }
+            ddosBypassPath = Regex("'(.*?)'").find(jsText)?.groupValues?.getOrNull(1)?.takeIf { candidate ->
+                // Prevent authority/userinfo injection (e.g. "//evil.com", "@evil.com")
+                candidate.startsWith("/") && !candidate.startsWith("//") &&
+                    !candidate.contains("@") && !candidate.contains("..") &&
+                    candidate.none { it.isWhitespace() }
+            }
         }
 
         val safeBypassPath = ddosBypassPath
@@ -50,17 +80,19 @@ class DdosGuardKiller(private val alwaysBypass: Boolean) : Interceptor {
             savedCookiesMap[request.url.host]
                 // If no cookies are found fetch and save em.
                 ?: (request.url.scheme + "://" + request.url.host + safeBypassPath).let { bypassUrl ->
-                    // Use main app client (SafeDns-protected) instead of raw Requests() to prevent SSRF
-                    app.get(bypassUrl).cookies.also { cookies ->
+                    // Use SafeDns-protected bypassRequests with isolated Dispatcher to prevent SSRF & deadlock
+                    bypassRequests.get(bypassUrl).let { resp ->
+                        resp.okhttpResponse.use { resp.cookies }
+                    }.also { cookies ->
                         savedCookiesMap[request.url.host] = cookies
                     }
                 }
 
         val headers = getHeaders(request.headers.toMap(), cookies + request.cookies)
-        return app.baseClient.newCall(
+        return bypassClient.newCall(
             request.newBuilder()
                 .headers(headers)
                 .build()
-        ).execute()
+        ).await()
     }
 }

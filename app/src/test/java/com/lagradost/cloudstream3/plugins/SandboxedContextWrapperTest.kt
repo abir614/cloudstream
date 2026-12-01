@@ -273,4 +273,14 @@ class SandboxedContextWrapperTest {
         assertTrue(fakeHost.requestedPrefNames.any { it.contains("default_prefs") })
         assertFalse(fakeHost.requestedPrefNames.contains("rebuild_preference"))
     }
+
+    @Test
+    fun `test noBackup and codeCache confined and deviceProtectedStorage blocked`() {
+        val noBackup = sandboxedContext.noBackupFilesDir
+        val codeCache = sandboxedContext.codeCacheDir
+        assertTrue(noBackup.canonicalPath.contains("plugin_sandboxes/test_plugin/no_backup"))
+        assertTrue(codeCache.canonicalPath.contains("plugin_sandboxes/test_plugin/code_cache"))
+        assertSame(sandboxedContext, sandboxedContext.createDeviceProtectedStorageContext())
+        assertFalse(sandboxedContext.moveSharedPreferencesFrom(fakeBaseContext, "any_prefs"))
+    }
 }

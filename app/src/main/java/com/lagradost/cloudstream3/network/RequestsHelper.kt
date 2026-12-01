@@ -30,23 +30,39 @@ import java.security.Security
 import java.util.concurrent.TimeUnit
 import java.util.zip.Inflater
 
+@Volatile
+private var defaultClientInitialized = false
+
+fun Requests.ensureClientInitialized(context: Context) {
+    if (!defaultClientInitialized) {
+        synchronized(this) {
+            if (!defaultClientInitialized) {
+                initClient(context, ignoreSSL = false)
+            }
+        }
+    }
+}
+
 // Backwards compatible constructor, mark as deprecated later
 fun Requests.initClient(context: Context) {
-    this.baseClient = buildDefaultClient(context)
+    initClient(context, ignoreSSL = false)
 }
 
 /** Only use ignoreSSL if you know what you are doing. Shares connection pool and dispatcher via newBuilder(). */
 fun Requests.initClient(context: Context, ignoreSSL: Boolean = false) {
+    val appCtx = context.applicationContext ?: context
     this.baseClient = if (ignoreSSL) {
         try {
             com.lagradost.cloudstream3.app.baseClient.newBuilder().apply {
                 ignoreAllSSLErrors()
             }.build()
         } catch (_: Throwable) {
-            buildDefaultClient(context, true)
+            buildDefaultClient(appCtx, true)
         }
     } else {
-        buildDefaultClient(context, false)
+        buildDefaultClient(appCtx, false).also {
+            defaultClientInitialized = true
+        }
     }
 }
 
@@ -217,22 +233,31 @@ class NetworkCompressionInterceptor : Interceptor {
                     } catch (_: Throwable) {
                         false
                     }
-                    val inflater = Inflater(!isZlib)
-                    val inflaterSource = InflaterSource(rawSource, inflater)
-                    val safeSource = object : Source by inflaterSource {
-                        override fun close() {
-                            try {
-                                inflaterSource.close()
-                            } finally {
+                    var inflater: Inflater? = null
+                    try {
+                        inflater = Inflater(!isZlib)
+                        val inflaterSource = InflaterSource(rawSource, inflater)
+                        val safeSource = object : Source by inflaterSource {
+                            override fun close() {
                                 try {
-                                    inflater.end()
+                                    inflaterSource.close()
                                 } finally {
-                                    body.close()
+                                    try {
+                                        inflater.end()
+                                    } finally {
+                                        body.close()
+                                    }
                                 }
                             }
                         }
+                        safeSource.buffer()
+                    } catch (t: Throwable) {
+                        try {
+                            inflater?.end()
+                        } catch (_: Throwable) {
+                        }
+                        throw t
                     }
-                    safeSource.buffer()
                 } catch (_: Throwable) {
                     return response
                 }

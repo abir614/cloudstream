@@ -10,10 +10,10 @@ import android.content.IntentSender
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
-import com.lagradost.cloudstream3.CloudStreamApp.Companion.context
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.services.PackageInstallerService
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 const val INSTALL_ACTION = "ApkInstaller.INSTALL_ACTION"
 
@@ -24,9 +24,10 @@ class ApkInstaller(private val service: PackageInstallerService) {
          * Used for postponed installations
          **/
         var delayedInstaller: DelayedInstaller? = null
-        private var isReceiverRegistered = false
         private const val TAG = "ApkInstaller"
     }
+
+    private val isReceiverRegistered = AtomicBoolean(false)
 
     inner class DelayedInstaller(
         private val session: PackageInstaller.Session,
@@ -55,6 +56,7 @@ class ApkInstaller(private val service: PackageInstallerService) {
     private val installActionReceiver = object : BroadcastReceiver() {
         @SuppressLint("UnsafeIntentLaunch")
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != INSTALL_ACTION) return
             when (intent.getIntExtra(
                 PackageInstaller.EXTRA_STATUS,
                 PackageInstaller.STATUS_FAILURE
@@ -76,6 +78,16 @@ class ApkInstaller(private val service: PackageInstallerService) {
                     } catch (t: Throwable) {
                         logError(t)
                     }
+                }
+                PackageInstaller.STATUS_FAILURE,
+                PackageInstaller.STATUS_FAILURE_ABORTED,
+                PackageInstaller.STATUS_FAILURE_BLOCKED,
+                PackageInstaller.STATUS_FAILURE_CONFLICT,
+                PackageInstaller.STATUS_FAILURE_INCOMPATIBLE,
+                PackageInstaller.STATUS_FAILURE_INVALID,
+                PackageInstaller.STATUS_FAILURE_STORAGE -> {
+                    val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Unknown install error"
+                    Log.e(TAG, "PackageInstaller install failed: $msg")
                 }
             }
         }
@@ -156,9 +168,8 @@ class ApkInstaller(private val service: PackageInstallerService) {
         registerInstallActionReceiver()
     }
 
-    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private fun registerInstallActionReceiver() {
-        if (!isReceiverRegistered) {
+        if (isReceiverRegistered.compareAndSet(false, true)) {
             val intentFilter = IntentFilter().apply {
                 addAction(INSTALL_ACTION)
             }
@@ -168,27 +179,26 @@ class ApkInstaller(private val service: PackageInstallerService) {
                     service.registerReceiver(
                         installActionReceiver,
                         intentFilter,
-                        Context.RECEIVER_EXPORTED
+                        Context.RECEIVER_NOT_EXPORTED
                     )
                 } else {
                     service.registerReceiver(installActionReceiver, intentFilter)
                 }
-                isReceiverRegistered = true
             } catch (e: Exception) {
+                isReceiverRegistered.set(false)
                 logError(e)
             }
         }
     }
 
     fun unregisterInstallActionReceiver() {
-        if (isReceiverRegistered) {
+        if (isReceiverRegistered.compareAndSet(true, false)) {
             Log.d(TAG, "Unregistering install action event receiver")
             try {
                 service.unregisterReceiver(installActionReceiver)
             } catch (e: Exception) {
                 logError(e)
             }
-            isReceiverRegistered = false
         }
     }
 }

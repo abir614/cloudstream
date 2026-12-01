@@ -40,6 +40,16 @@ class CloudflareKiller : Interceptor {
 
     val savedCookies: MutableMap<String, Map<String, String>> = ConcurrentHashMap()
 
+    // Dedicated Dispatcher sharing app.baseClient's pool/DNS so challenge retries never deadlock maxRequestsPerHost
+    private val bypassClient by lazy {
+        app.baseClient.newBuilder()
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 16
+            })
+            .build()
+    }
+
     /**
      * Gets the headers with cookies, webview user agent included!
      * */
@@ -48,7 +58,9 @@ class CloudflareKiller : Interceptor {
             mapOf("user-agent" to it)
         } ?: emptyMap()
 
-        return getHeaders(userAgentHeaders, savedCookies[URI(url).host] ?: emptyMap())
+        val host = try { URI(url).host } catch (_: Throwable) { null }
+        val cookies = if (host != null) savedCookies[host] ?: emptyMap() else emptyMap()
+        return getHeaders(userAgentHeaders, cookies)
     }
 
     override fun intercept(chain: Interceptor.Chain): Response = runBlocking {
@@ -68,7 +80,17 @@ class CloudflareKiller : Interceptor {
                 }
             }
             else -> {
-                return@runBlocking proceed(request, cookies)
+                val cachedResp = proceed(request, cookies)
+                if (!(cachedResp.header("Server") in CLOUDFLARE_SERVERS && cachedResp.code in ERROR_CODES)) {
+                    return@runBlocking cachedResp
+                }
+                // Evict stale cf_clearance cookies and re-solve once
+                cachedResp.close()
+                savedCookies.remove(request.url.host)
+                bypassCloudflare(request)?.let {
+                    Log.d(TAG, "Refreshed expired cloudflare cookies: ${request.url}")
+                    return@runBlocking it
+                }
             }
         }
 
@@ -102,7 +124,7 @@ class CloudflareKiller : Interceptor {
 
         val headers =
             getHeaders(request.headers.toMap() + userAgentMap, cookies + request.cookies)
-        return app.baseClient.newCall(
+        return bypassClient.newCall(
             request.newBuilder()
                 .headers(headers)
                 .build()
