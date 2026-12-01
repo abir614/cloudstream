@@ -38,10 +38,10 @@ jobs:
       - name: Update Cargo.lock to patched dependency versions
         run: |
           cd rust-core
-          # Force-update known vulnerable crates to latest patched versions (url >= 2.5.9 per Cargo.toml, rustix >= 1.1.6).
-          # url: RUSTSEC-2026-0592 (stack overflow in Url::origin on nested blob: URLs) — fix: >=2.5.9
-          # rustix: RUSTSEC-2026-0486 (xattr uninitialized bytes) — fix: >=1.1.6
-          cargo update -p url -p rustix
+          # Force-update known vulnerable crates to latest patched versions:
+          # url: RUSTSEC-2026-0592 (>=2.5.9), rustix: RUSTSEC-2026-0486 (>=1.1.6),
+          # curve25519-dalek: RUSTSEC-2026-0620 (>=5.1.0).
+          cargo update -p url -p rustix -p curve25519-dalek
 
       - name: Run Cargo Audit
         run: |
@@ -68,7 +68,7 @@ jobs:
       - name: Run Unit & Security Edge-Case Tests
         run: |
           cd rust-core
-          cargo update -p url -p rustix
+          cargo update -p url -p rustix -p curve25519-dalek
           cargo test --verbose
 
   dependency-review:
@@ -86,7 +86,7 @@ jobs:
       - name: Update Cargo.lock to patched dependency versions
         run: |
           cd rust-core
-          cargo update -p url -p rustix
+          cargo update -p url -p rustix -p curve25519-dalek
 
       - name: Run Trivy Vulnerability Scanner
         uses: aquasecurity/trivy-action@v0.36.0

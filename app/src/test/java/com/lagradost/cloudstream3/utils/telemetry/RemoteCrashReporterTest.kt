@@ -210,6 +210,41 @@ class RemoteCrashReporterTest {
                 message = "Billing service unavailable on device."
             )
         )
+        assertTrue(
+            RemoteCrashReporter.shouldSuppressNonFatalDiagnostic(
+                level = "ERROR",
+                tag = "safeAmap",
+                message = "Item failed: moviebox — timeout"
+            )
+        )
+        assertTrue(
+            RemoteCrashReporter.shouldSuppressNonFatalDiagnostic(
+                level = "ERROR",
+                tag = "CS3ExoPlayer",
+                message = "Caused by: androidx.media3.exoplayer.source.UnrecognizedInputFormatException: None of the available extractors could read the stream\nsniff failures: [NoDeclaredBrand, NoDeclaredBrand]"
+            )
+        )
+        assertTrue(
+            RemoteCrashReporter.shouldSuppressNonFatalDiagnostic(
+                level = "ERROR",
+                tag = "HWUI",
+                message = "Device claims wide gamut support, cannot find matching config, error = EGL_SUCCESS"
+            )
+        )
+        assertTrue(
+            RemoteCrashReporter.shouldSuppressNonFatalDiagnostic(
+                level = "ERROR",
+                tag = "chromium",
+                message = "[ERROR:services/network/p2p/socket_manager.cc:145] Failed to resolve address for stun.l.google.com"
+            )
+        )
+        assertTrue(
+            RemoteCrashReporter.shouldSuppressNonFatalDiagnostic(
+                level = "ERROR",
+                tag = "CS3ExoPlayer",
+                message = "at java.lang.Thread.run(Thread.java:1571)"
+            )
+        )
 
         // Critical failures must NEVER be suppressed
         assertFalse(

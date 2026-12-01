@@ -168,4 +168,28 @@ class DohProvidersTest {
 
         assertTrue(true)
     }
+
+    @Test
+    fun `test CachedDns invalidates entries when network epoch changes`() {
+        val lookupCount = AtomicInteger(0)
+        val mockDelegate = Dns {
+            val idx = lookupCount.incrementAndGet()
+            listOf(InetAddress.getByName("8.8.8.$idx"))
+        }
+
+        val cachedDns = CachedDns(mockDelegate, ttlMs = 100_000L)
+        val before = cachedDns.lookup("epoch.example")
+        assertEquals("8.8.8.1", before[0].hostAddress)
+        assertEquals(1, lookupCount.get())
+
+        // Cached within same network epoch
+        assertEquals("8.8.8.1", cachedDns.lookup("epoch.example")[0].hostAddress)
+        assertEquals(1, lookupCount.get())
+
+        // Network change bumps epoch -> forces fresh resolution
+        SafeDns.onNetworkChanged()
+        val after = cachedDns.lookup("epoch.example")
+        assertEquals("8.8.8.2", after[0].hostAddress)
+        assertEquals(2, lookupCount.get())
+    }
 }

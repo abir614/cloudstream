@@ -1,10 +1,27 @@
 package com.lagradost.cloudstream3.network
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import okhttp3.Call
 import okhttp3.Dns
+import okhttp3.EventListener
+import okhttp3.Protocol
+import java.io.IOException
+import java.lang.ref.WeakReference
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Proxy
+import java.net.Socket
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * SSRF-Safe DNS Resolver that wraps any upstream OkHttp Dns implementation.
@@ -13,6 +30,10 @@ import java.net.UnknownHostException
  * probing, cloud metadata theft (e.g. 169.254.169.254), and DNS rebinding attacks.
  * Since OkHttp resolves every redirect hop through Dns, SafeDns covers initial requests
  * and all redirect chains automatically.
+ *
+ * Also provides IP-family health adaptation + Broken-IPv6 Circuit Breaker so OkHttp 4.12's
+ * sequential address dialer never stalls on missing or blackholed IPv6 networks while preserving
+ * full dual-stack Maze Subnet interleaving whenever both IPv4 and IPv6 are verified healthy.
  */
 class SafeDns(
     private val upstream: Dns,
@@ -25,14 +46,322 @@ class SafeDns(
         if (ok.isEmpty()) {
             throw UnknownHostException("Blocked non-routable / private network address for host: $hostname")
         }
-        return if (ok.size > 1) {
-            mazeSubnetRotate(ok)
-        } else {
-            ok
-        }
+        return orderByIpFamilyHealth(ok)
     }
 
     companion object {
+        private const val CAP_CACHE_TTL_MS = 15_000L
+        private const val IPV6_HEALTHY_TTL_MS = 5 * 60_000L
+        private const val IPV6_BLACKHOLE_COOLDOWN_MS = 2 * 60_000L
+        private const val PROBE_COOLDOWN_MS = 2 * 60_000L
+        private const val PROBE_TIMEOUT_MS = 500
+        private val IPV6_PROBE_TARGETS = arrayOf("2606:4700:4700::1111", "2620:fe::10")
+
+        @Volatile
+        private var appContextRef: WeakReference<Context>? = null
+        private val networkCallbackRegistered = AtomicBoolean(false)
+        private val networkEpochCounter = AtomicInteger(1)
+
+        @Volatile
+        private var cachedHasIpv4: Boolean = true
+        @Volatile
+        private var cachedHasGlobalIpv6: Boolean = false
+        private val lastCapCheckMs = AtomicLong(0L)
+
+        // Circuit breaker & async probe state for IPv6 reachability
+        private val ipv6ConfirmedHealthyUntilMs = AtomicLong(0L)
+        private val ipv6BlackholedUntilMs = AtomicLong(0L)
+        private val lastIpv6FailureMs = AtomicLong(0L)
+        private val consecutiveIpv6Failures = AtomicInteger(0)
+        private val lastProbeAttemptMs = AtomicLong(0L)
+        private val isProbeInFlight = AtomicBoolean(false)
+
+        fun networkEpoch(): Int = networkEpochCounter.get()
+
+        fun registerConnectivityMonitor(context: Context?) {
+            val appCtx = context?.applicationContext ?: context ?: return
+            appContextRef = WeakReference(appCtx)
+            if (!networkCallbackRegistered.compareAndSet(false, true)) return
+            try {
+                val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                if (cm == null) {
+                    networkCallbackRegistered.set(false)
+                    return
+                }
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) = onNetworkChanged()
+                    override fun onLost(network: Network) = onNetworkChanged()
+                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) =
+                        refreshCapabilitiesFromSystem()
+                })
+            } catch (_: Throwable) {
+                // Missing permission or unit test environment
+            }
+        }
+
+        fun onNetworkChanged() {
+            networkEpochCounter.incrementAndGet()
+            lastCapCheckMs.set(0L)
+            ipv6ConfirmedHealthyUntilMs.set(0L)
+            ipv6BlackholedUntilMs.set(0L)
+            lastIpv6FailureMs.set(0L)
+            consecutiveIpv6Failures.set(0)
+            lastProbeAttemptMs.set(0L)
+        }
+
+        internal fun recordIpv6Success() {
+            val now = System.currentTimeMillis()
+            consecutiveIpv6Failures.set(0)
+            lastIpv6FailureMs.set(0L)
+            ipv6BlackholedUntilMs.set(0L)
+            ipv6ConfirmedHealthyUntilMs.set(now + IPV6_HEALTHY_TTL_MS)
+        }
+
+        internal fun recordIpv6Failure() {
+            val now = System.currentTimeMillis()
+            lastIpv6FailureMs.set(now)
+            ipv6ConfirmedHealthyUntilMs.set(0L)
+            if (consecutiveIpv6Failures.incrementAndGet() >= 2) {
+                ipv6BlackholedUntilMs.set(now + IPV6_BLACKHOLE_COOLDOWN_MS)
+            }
+        }
+
+        internal fun recordIpv4Success() {
+            val now = System.currentTimeMillis()
+            val prevV6Fail = lastIpv6FailureMs.get()
+            if (prevV6Fail > 0L && (now - prevV6Fail) in 0L..60_000L && ipv6ConfirmedHealthyUntilMs.get() <= now) {
+                // IPv6 just failed while IPv4 succeeded on the same network -> trip broken-IPv6 circuit breaker immediately
+                ipv6BlackholedUntilMs.set(now + IPV6_BLACKHOLE_COOLDOWN_MS)
+                lastIpv6FailureMs.set(0L)
+            }
+        }
+
+        fun ipv6EventListenerFactory(): EventListener.Factory = object : EventListener.Factory {
+            override fun create(call: Call): EventListener = object : EventListener() {
+                override fun connectEnd(
+                    call: Call,
+                    inetSocketAddress: InetSocketAddress,
+                    proxy: Proxy,
+                    protocol: Protocol?
+                ) {
+                    if (proxy.type() != Proxy.Type.DIRECT) return
+                    when (inetSocketAddress.address) {
+                        is Inet6Address -> recordIpv6Success()
+                        is Inet4Address -> recordIpv4Success()
+                    }
+                }
+
+                override fun connectFailed(
+                    call: Call,
+                    inetSocketAddress: InetSocketAddress,
+                    proxy: Proxy,
+                    protocol: Protocol?,
+                    ioe: IOException
+                ) {
+                    if (proxy.type() == Proxy.Type.DIRECT && inetSocketAddress.address is Inet6Address) {
+                        recordIpv6Failure()
+                    }
+                }
+            }
+        }
+
+        private fun isRoutableGlobalIpv6(addr: InetAddress): Boolean {
+            if (addr !is Inet6Address) return false
+            if (addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+                addr.isAnyLocalAddress || addr.isMulticastAddress
+            ) {
+                return false
+            }
+            val b = addr.address
+            // Exclude Unique Local Addresses (fc00::/7) and documentation prefix (2001:db8::/32)
+            if ((b[0].toInt() and 0xFE) == 0xFC) return false
+            if (b[0] == 0x20.toByte() && b[1] == 0x01.toByte() && b[2] == 0x0D.toByte() && b[3] == 0xB8.toByte()) {
+                return false
+            }
+            return true
+        }
+
+        private fun isUsableInterfaceIpv4(addr: InetAddress): Boolean {
+            return addr is Inet4Address &&
+                !addr.isLoopbackAddress &&
+                !addr.isAnyLocalAddress &&
+                !addr.isLinkLocalAddress
+        }
+
+        private fun refreshCapabilitiesFromSystem() {
+            var foundIpv4 = false
+            var foundGlobalIpv6 = false
+
+            // 1. Prefer active Android LinkProperties when context is available (ignores dormant/tethered interfaces)
+            var probedViaCm = false
+            try {
+                val cm = appContextRef?.get()?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val activeNet = cm?.activeNetwork
+                val linkProps = if (activeNet != null) cm.getLinkProperties(activeNet) else null
+                if (linkProps != null) {
+                    probedViaCm = true
+                    for (la in linkProps.linkAddresses) {
+                        val addr: InetAddress = la.address
+                        if (isUsableInterfaceIpv4(addr)) foundIpv4 = true
+                        if (isRoutableGlobalIpv6(addr)) foundGlobalIpv6 = true
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+
+            // 2. Fallback to standard POSIX/JVM NetworkInterface inspection
+            if (!probedViaCm) {
+                try {
+                    val ifaces = NetworkInterface.getNetworkInterfaces()
+                    while (ifaces != null && ifaces.hasMoreElements()) {
+                        val iface = ifaces.nextElement()
+                        val up = try { iface.isUp && !iface.isLoopback } catch (_: Throwable) { false }
+                        if (!up) continue
+                        val addrs = iface.inetAddresses
+                        while (addrs.hasMoreElements()) {
+                            val addr = addrs.nextElement()
+                            if (isUsableInterfaceIpv4(addr)) foundIpv4 = true
+                            if (isRoutableGlobalIpv6(addr)) foundGlobalIpv6 = true
+                        }
+                    }
+                } catch (_: Throwable) {
+                    foundIpv4 = true
+                    foundGlobalIpv6 = false
+                }
+            }
+
+            if (!foundIpv4 && !foundGlobalIpv6) {
+                // Restricted/stub environment with no visible interfaces: assume IPv4 default
+                foundIpv4 = true
+            }
+
+            cachedHasIpv4 = foundIpv4
+            cachedHasGlobalIpv6 = foundGlobalIpv6
+            lastCapCheckMs.set(System.currentTimeMillis())
+        }
+
+        private fun getIpCapabilities(): Pair<Boolean, Boolean> {
+            val now = System.currentTimeMillis()
+            if ((now - lastCapCheckMs.get()) !in 0L until CAP_CACHE_TTL_MS) {
+                refreshCapabilitiesFromSystem()
+            }
+            return cachedHasIpv4 to cachedHasGlobalIpv6
+        }
+
+        /** Returns true if the current network has a non-loopback IPv4 interface. */
+        fun hasUsableIpv4(): Boolean = getIpCapabilities().first
+
+        /** Returns true if the current network appears able to query & route AAAA/IPv6 without blackholing. */
+        fun shouldQueryIpv6(): Boolean {
+            val (_, hasGlobalIpv6) = getIpCapabilities()
+            if (!hasGlobalIpv6) return false
+            return ipv6BlackholedUntilMs.get() <= System.currentTimeMillis()
+        }
+
+        private fun maybeTriggerAsyncIpv6Probe() {
+            val now = System.currentTimeMillis()
+            if (ipv6ConfirmedHealthyUntilMs.get() > now || ipv6BlackholedUntilMs.get() > now) return
+            val last = lastProbeAttemptMs.get()
+            if ((now - last) in 0L until PROBE_COOLDOWN_MS) return
+            if (!isProbeInFlight.compareAndSet(false, true)) return
+            lastProbeAttemptMs.set(now)
+
+            Thread({
+                try {
+                    var reachable = false
+                    for (host in IPV6_PROBE_TARGETS) {
+                        var sock: Socket? = null
+                        try {
+                            sock = Socket()
+                            sock.connect(InetSocketAddress(InetAddress.getByName(host), 443), PROBE_TIMEOUT_MS)
+                            reachable = true
+                            break
+                        } catch (_: Throwable) {
+                        } finally {
+                            try { sock?.close() } catch (_: Throwable) {}
+                        }
+                    }
+                    val finishNow = System.currentTimeMillis()
+                    if (reachable) {
+                        recordIpv6Success()
+                    } else {
+                        ipv6ConfirmedHealthyUntilMs.set(0L)
+                        ipv6BlackholedUntilMs.set(finishNow + IPV6_BLACKHOLE_COOLDOWN_MS)
+                    }
+                } finally {
+                    isProbeInFlight.set(false)
+                }
+            }, "CloudStream-IPv6-Probe").apply {
+                isDaemon = true
+                start()
+            }
+        }
+
+        /**
+         * Applies Subnet Data Transfer Maze rotation while adapting to real client IPv4/IPv6 health:
+         * - No global IPv6 or blackholed IPv6: returns IPv4-rotated addresses when any IPv4 exists (falls back to IPv6 only if target has no A records).
+         * - IPv6-only client (no IPv4): prioritizes IPv6-rotated addresses first.
+         * - Dual-stack verified healthy: full interleaved IPv4 + IPv6 Maze Subnet rotation.
+         * - Dual-stack unverified: runs IPv4-Maze first + IPv6-Maze fallback (0ms stall on blackholed IPv6) while triggering an async 500ms probe.
+         */
+        fun orderByIpFamilyHealth(addresses: List<InetAddress>): List<InetAddress> {
+            if (addresses.size <= 1) return addresses
+            val now = System.currentTimeMillis()
+            val (hasIpv4, hasGlobalIpv6) = getIpCapabilities()
+            val isBlackholed = ipv6BlackholedUntilMs.get() > now
+            val isHealthy = ipv6ConfirmedHealthyUntilMs.get() > now
+            if (hasGlobalIpv6 && !isHealthy && !isBlackholed) {
+                maybeTriggerAsyncIpv6Probe()
+            }
+            return orderByIpFamilyHealth(
+                addresses = addresses,
+                ipv4Available = hasIpv4,
+                ipv6Available = hasGlobalIpv6,
+                ipv6Healthy = isHealthy,
+                ipv6Blackholed = isBlackholed
+            )
+        }
+
+        internal fun orderByIpFamilyHealth(
+            addresses: List<InetAddress>,
+            ipv4Available: Boolean,
+            ipv6Available: Boolean,
+            ipv6Healthy: Boolean,
+            ipv6Blackholed: Boolean
+        ): List<InetAddress> {
+            if (addresses.size <= 1) return addresses
+            val v4 = ArrayList<InetAddress>(addresses.size)
+            val v6 = ArrayList<InetAddress>(addresses.size)
+            val other = ArrayList<InetAddress>(0)
+            for (addr in addresses) {
+                when (addr) {
+                    is Inet4Address -> v4.add(addr)
+                    is Inet6Address -> v6.add(addr)
+                    else -> other.add(addr)
+                }
+            }
+
+            if (v4.isEmpty()) return mazeSubnetRotate(v6 + other)
+            if (v6.isEmpty()) return mazeSubnetRotate(v4 + other)
+
+            return when {
+                // Client is IPv6-only (e.g. cellular without IPv4/CLAT): always lead with IPv6
+                !ipv4Available && ipv6Available ->
+                    mazeSubnetRotate(v6) + mazeSubnetRotate(v4) + other
+                // Client has no global IPv6 or IPv6 upstream is blackholed: use IPv4 exclusively to avoid timeout stalls
+                !ipv6Available || ipv6Blackholed ->
+                    mazeSubnetRotate(v4) + other
+                // Dual-stack verified working: full cross-family Maze Subnet rotation
+                ipv6Healthy ->
+                    mazeSubnetRotate(addresses)
+                // Dual-stack not yet verified: prefer IPv4 first so first connection never stalls on blackholed IPv6
+                else ->
+                    mazeSubnetRotate(v4) + mazeSubnetRotate(v6) + other
+            }
+        }
         fun InetAddress.isBlocked(): Boolean {
             // Standard JDK checks for loopback, link-local, site-local, multicast, any-local
             if (isAnyLocalAddress || isLoopbackAddress || isLinkLocalAddress ||

@@ -157,4 +157,47 @@ class SafeDnsTest {
         val secondSubnet = listOf(rotated[1].address[0], rotated[1].address[1], rotated[1].address[2])
         assertFalse(firstSubnet == secondSubnet)
     }
+
+    @Test
+    fun `test orderByIpFamilyHealth handles no IPv6 and broken IPv6 without stalls`() {
+        val v4 = listOf(
+            InetAddress.getByName("1.1.1.1"),
+            InetAddress.getByName("8.8.8.8")
+        )
+        val v6 = listOf(
+            InetAddress.getByName("2606:4700:4700::1111"),
+            InetAddress.getByName("2001:4860:4860::8888")
+        )
+        val mixed = v6 + v4
+
+        // 1. No IPv6 on client -> return only IPv4 rotated
+        val noV6 = SafeDns.orderByIpFamilyHealth(mixed, ipv4Available = true, ipv6Available = false, ipv6Healthy = false, ipv6Blackholed = false)
+        assertEquals(2, noV6.size)
+        assertTrue(noV6.all { it is java.net.Inet4Address })
+
+        // 2. Broken / blackholed IPv6 -> bypass IPv6 completely when IPv4 exists
+        val blackholed = SafeDns.orderByIpFamilyHealth(mixed, ipv4Available = true, ipv6Available = true, ipv6Healthy = false, ipv6Blackholed = true)
+        assertEquals(2, blackholed.size)
+        assertTrue(blackholed.all { it is java.net.Inet4Address })
+
+        // 3. Dual-stack unverified -> IPv4 first, IPv6 trailing fallback
+        val unverified = SafeDns.orderByIpFamilyHealth(mixed, ipv4Available = true, ipv6Available = true, ipv6Healthy = false, ipv6Blackholed = false)
+        assertEquals(4, unverified.size)
+        assertTrue(unverified[0] is java.net.Inet4Address && unverified[1] is java.net.Inet4Address)
+        assertTrue(unverified[2] is java.net.Inet6Address && unverified[3] is java.net.Inet6Address)
+
+        // 4. Dual-stack verified healthy -> all addresses retained across Maze subnets
+        val healthy = SafeDns.orderByIpFamilyHealth(mixed, ipv4Available = true, ipv6Available = true, ipv6Healthy = true, ipv6Blackholed = false)
+        assertEquals(mixed.toSet(), healthy.toSet())
+
+        // 5. IPv6-only client -> IPv6 prioritized ahead of IPv4
+        val v6OnlyClient = SafeDns.orderByIpFamilyHealth(mixed, ipv4Available = false, ipv6Available = true, ipv6Healthy = false, ipv6Blackholed = false)
+        assertEquals(4, v6OnlyClient.size)
+        assertTrue(v6OnlyClient[0] is java.net.Inet6Address && v6OnlyClient[1] is java.net.Inet6Address)
+
+        // 6. IPv6-only target (zero A records) -> retain IPv6 even if IPv6 availability probe says false
+        val v6OnlyTarget = SafeDns.orderByIpFamilyHealth(v6, ipv4Available = true, ipv6Available = false, ipv6Healthy = false, ipv6Blackholed = true)
+        assertEquals(2, v6OnlyTarget.size)
+        assertTrue(v6OnlyTarget.all { it is java.net.Inet6Address })
+    }
 }

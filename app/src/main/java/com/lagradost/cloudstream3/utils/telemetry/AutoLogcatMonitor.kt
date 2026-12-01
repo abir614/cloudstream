@@ -121,7 +121,8 @@ object AutoLogcatMonitor {
         "LOG_FLOWCTRL",
         "ContentCatcherManager",
         "MobStoreFlagStore",
-        "GoogleApiActivity"
+        "GoogleApiActivity",
+        "HWUI"
     )
 
     private fun isNoiseMessage(message: String): Boolean {
@@ -233,7 +234,11 @@ object AutoLogcatMonitor {
             message.contains("failed to get ContentCatcherService", ignoreCase = true) ||
             message.contains("GoogleCertificatesRslt", ignoreCase = true) ||
             message.contains("cast_dynamite", ignoreCase = true) ||
-            message.contains("Activity started without extras", ignoreCase = true)
+            message.contains("Activity started without extras", ignoreCase = true) ||
+            message.contains("Device claims wide gamut support", ignoreCase = true) ||
+            message.contains("Failed to resolve address for stun", ignoreCase = true) ||
+            message.contains("ssl_client_socket_impl.cc", ignoreCase = true) ||
+            message.contains("handshake failed; returned -1", ignoreCase = true)
     }
 
     internal fun isNoiseTag(tag: String): Boolean {
@@ -306,6 +311,7 @@ object AutoLogcatMonitor {
                     val currentMessage = StringBuilder()
                     var currentLineCount = 0
                     val maxContinuationLines = 40
+                    var lastSuppressedTag: String? = null
 
                     fun flushCurrentEntry() {
                         if (currentMessage.isBlank()) return
@@ -317,6 +323,13 @@ object AutoLogcatMonitor {
                             return
                         }
 
+                        val isStackContinuation = fullMessage.startsWith("at ") ||
+                            fullMessage.startsWith("Caused by:") ||
+                            fullMessage.startsWith("... ")
+                        if (lastSuppressedTag == currentTag && isStackContinuation) {
+                            return
+                        }
+
                         // Strict recursion protection: never report network errors or debug logs from the telemetry system itself
                         if (fullMessage.contains("app-log-collector", ignoreCase = true) ||
                             fullMessage.contains("workers.dev", ignoreCase = true) ||
@@ -324,6 +337,7 @@ object AutoLogcatMonitor {
                             fullMessage.contains("RemoteCrashReporter", ignoreCase = true) ||
                             fullMessage.contains("telemetry", ignoreCase = true)
                         ) {
+                            lastSuppressedTag = currentTag
                             return
                         }
 
@@ -338,8 +352,10 @@ object AutoLogcatMonitor {
                                 throwable = null
                             )
                         ) {
+                            lastSuppressedTag = currentTag
                             return
                         }
+                        lastSuppressedTag = null
 
                         // App-Origin Immunity: Any non-noise log originating from CloudStream, plugins, or containing
                         // an actionable exception stack trace is ALWAYS preserved for debugging.

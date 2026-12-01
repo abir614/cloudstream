@@ -60,6 +60,7 @@ fun buildDefaultClient(context: Context): OkHttpClient {
 /** Only use ignoreSSL if you know what you are doing*/
 fun buildDefaultClient(context: Context, ignoreSSL: Boolean = false): OkHttpClient {
     safe { Security.insertProviderAt(Conscrypt.newProvider(), 1) }
+    SafeDns.registerConnectivityMonitor(context)
 
     val settingsManager = PreferenceManager.getDefaultSharedPreferences(context)
     val dns = settingsManager.getInt(context.getString(R.string.dns_key), 10)
@@ -86,6 +87,7 @@ fun buildDefaultClient(context: Context, ignoreSSL: Boolean = false): OkHttpClie
         .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
         .followRedirects(true)
         .followSslRedirects(true)
+        .eventListenerFactory(SafeDns.ipv6EventListenerFactory())
         .addInterceptor(NetworkCompressionInterceptor())
         .apply {
             if (ignoreSSL) {

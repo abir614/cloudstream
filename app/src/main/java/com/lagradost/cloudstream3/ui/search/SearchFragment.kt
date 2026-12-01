@@ -336,6 +336,13 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             searchRoot.findViewById<TextView>(androidx.appcompat.R.id.search_src_text)?.tag =
                 "tv_no_focus_tag"
             searchAutofitResults.setRecycledViewPool(SearchAdapter.sharedPool)
+            searchAutofitResults.setHasFixedSize(true)
+            context?.let { ctx ->
+                searchAutofitResults.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(ctx))
+                if (DeviceProfile.isLowEnd(ctx) || isLayout(TV)) {
+                    searchAutofitResults.itemAnimator = null
+                }
+            }
             searchAutofitResults.adapter = adapter
             searchLoadingBar.alpha = 0f
         }
@@ -753,7 +760,12 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
 
             searchMasterRecycler.setRecycledViewPool(ParentItemAdapter.sharedPool)
             searchMasterRecycler.setHasFixedSize(true)
-            searchMasterRecycler.setItemViewCacheSize(context?.let { DeviceProfile.getItemViewCacheSize(it) } ?: 4)
+            context?.let { ctx ->
+                searchMasterRecycler.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(ctx))
+                if (DeviceProfile.isLowEnd(ctx) || isLayout(TV)) {
+                    searchMasterRecycler.itemAnimator = null
+                }
+            }
             searchMasterRecycler.adapter = masterAdapter
 
             searchMasterRecycler.layoutManager = GridLayoutManager(context, 1)

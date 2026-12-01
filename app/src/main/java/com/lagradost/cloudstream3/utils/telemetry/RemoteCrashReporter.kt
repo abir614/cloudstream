@@ -102,6 +102,8 @@ object RemoteCrashReporter {
             .readTimeout(5L, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .dns(com.lagradost.cloudstream3.network.SafeDns(okhttp3.Dns.SYSTEM))
+            .eventListenerFactory(com.lagradost.cloudstream3.network.SafeDns.ipv6EventListenerFactory())
             .build()
     }
 
@@ -784,7 +786,10 @@ object RemoteCrashReporter {
         "CertPathValidatorException",
         "HttpDataSource",
         "Response code:",
-        "HTTP error"
+        "HTTP error",
+        "timeout",
+        "timed out",
+        "deadline exceeded"
     )
 
     private val oemNoiseTags = setOf(
@@ -794,7 +799,8 @@ object RemoteCrashReporter {
         "LOG_FLOWCTRL",
         "ContentCatcherManager",
         "MobStoreFlagStore",
-        "GoogleApiActivity"
+        "GoogleApiActivity",
+        "HWUI"
     )
 
     private val oemNoiseMessages = listOf(
@@ -804,8 +810,15 @@ object RemoteCrashReporter {
         "failed to get ContentCatcherService",
         "GoogleCertificatesRslt",
         "cast_dynamite",
-        "Activity started without extras"
+        "Activity started without extras",
+        "Device claims wide gamut support",
+        "Failed to resolve address for stun.",
+        "Failed to resolve address for stun1.",
+        "ssl_client_socket_impl.cc",
+        "handshake failed; returned -1"
     )
+
+    private val orphanStackFrameRegex = Regex("""^\s*(?:\.\.\.\s+\d+\s+more|at\s+[a-zA-Z0-9_$.<>]+\([^)]*\))\s*$""")
 
     /**
      * Filters non-fatal third-party scraper parse failures, transient upstream CDN HTTP rejections,
@@ -861,11 +874,18 @@ object RemoteCrashReporter {
             return true
         }
 
-        // Transient upstream CDN rejections (403/404/410/429/5xx) in ExoPlayer;
+        // Drop orphaned stack frame lines split from an earlier logcat entry without an exception header
+        if (throwable == null && orphanStackFrameRegex.matches(message.trim())) {
+            return true
+        }
+
+        // Transient upstream CDN rejections (403/404/410/429/5xx) and dead/HTML stream URLs in ExoPlayer;
         // preserve codec, MediaCodec, AudioTrack, and internal renderer failures.
         if ((tag.contains("CS3ExoPlayer", ignoreCase = true) ||
                 tag.contains("ExoPlayer", ignoreCase = true)) &&
             (traceText.contains("HttpDataSource\$InvalidResponseCodeException", ignoreCase = true) ||
+                traceText.contains("UnrecognizedInputFormatException", ignoreCase = true) ||
+                traceText.contains("NoDeclaredBrand", ignoreCase = true) ||
                 Regex("Response code:\\s*(403|404|410|429|500|502|503|504)\\b").containsMatchIn(traceText))
         ) {
             return true

@@ -58,7 +58,8 @@ class SearchAdapter(
         }
         super.submitList(list, Runnable {
             if (changed) {
-                notifyDataSetChanged()
+                val n = itemCount
+                if (n > 0) notifyItemRangeChanged(0, n)
             }
             commitCallback?.run()
         })

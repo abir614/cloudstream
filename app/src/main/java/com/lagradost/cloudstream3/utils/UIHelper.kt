@@ -681,6 +681,8 @@ object UIHelper {
         return popup
     }
 
+    private val tvFocusLoc = IntArray(2)
+
     /**
      * Applies a modern, fluid Android TV card hover-up scale and elevation animation
      * when a content card or poster receives remote / D-pad focus.
@@ -704,36 +706,39 @@ object UIHelper {
         val effectiveDuration = if (lowEndGpu) duration.coerceAtMost(80L) else duration
         val maxParentDepth = if (lowEndGpu) 3 else 8
 
-        // Prevent all ancestor containers from clipping the enlarged/hovering card,
-        // and find ancestor containers (enclosing row and horizontal list) to hoist their
-        // translationZ above adjacent rows during vertical D-pad navigation.
-        var currentParent = this.parent as? ViewGroup
-        var depth = 0
         var horizontalContainer: View? = null
         var rowContainer: View? = null
 
-        while (currentParent != null && depth < maxParentDepth) {
-            currentParent.clipChildren = false
-            currentParent.clipToPadding = false
+        if (hasFocus || !lowEndGpu) {
+            // Prevent all ancestor containers from clipping the enlarged/hovering card,
+            // and find ancestor containers (enclosing row and horizontal list) to hoist their
+            // translationZ above adjacent rows during vertical D-pad navigation.
+            var currentParent = this.parent as? ViewGroup
+            var depth = 0
 
-            val grandParent = currentParent.parent
-            if (grandParent is RecyclerView) {
-                val lm = grandParent.layoutManager
-                val isVertical = when (lm) {
-                    is LinearLayoutManager -> lm.orientation == RecyclerView.VERTICAL
-                    else -> true
+            while (currentParent != null && depth < maxParentDepth) {
+                if (currentParent.clipChildren) currentParent.clipChildren = false
+                if (currentParent.clipToPadding) currentParent.clipToPadding = false
+
+                val grandParent = currentParent.parent
+                if (grandParent is RecyclerView) {
+                    val lm = grandParent.layoutManager
+                    val isVertical = when (lm) {
+                        is LinearLayoutManager -> lm.orientation == RecyclerView.VERTICAL
+                        else -> true
+                    }
+                    if (isVertical && rowContainer == null) {
+                        rowContainer = currentParent
+                    }
+                } else if (currentParent is RecyclerView && (currentParent.layoutManager as? LinearLayoutManager)?.orientation == RecyclerView.HORIZONTAL) {
+                    if (horizontalContainer == null) {
+                        horizontalContainer = currentParent
+                    }
                 }
-                if (isVertical && rowContainer == null) {
-                    rowContainer = currentParent
-                }
-            } else if (currentParent is RecyclerView && (currentParent.layoutManager as? LinearLayoutManager)?.orientation == RecyclerView.HORIZONTAL) {
-                if (horizontalContainer == null) {
-                    horizontalContainer = currentParent
-                }
+
+                currentParent = grandParent as? ViewGroup
+                depth++
             }
-
-            currentParent = grandParent as? ViewGroup
-            depth++
         }
 
         // Hoist the entire parent row and horizontal rail above adjacent rows on capable GPUs;
@@ -776,7 +781,7 @@ object UIHelper {
             val width = this.width.toFloat()
             val height = this.height.toFloat()
             if (width > 0f && height > 0f) {
-                val loc = IntArray(2)
+                val loc = tvFocusLoc
                 this.getLocationInWindow(loc)
                 val cardLeft = loc[0].toFloat()
                 val cardTop = loc[1].toFloat()

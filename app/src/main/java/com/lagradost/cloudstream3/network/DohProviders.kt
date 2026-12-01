@@ -24,9 +24,10 @@ import java.util.concurrent.atomic.AtomicReference
 private val DNS_TXID_RANDOM = SecureRandom()
 
 /**
- * Builds a standard RFC-1035 UDP DNS A-record query packet and returns `(txId, packetBytes)`.
+ * Builds a standard RFC-1035 UDP DNS query packet (`queryType = 1` for A, `28` for AAAA)
+ * and returns `(txId, packetBytes)`.
  */
-private fun buildDnsQueryPacket(hostname: String): Pair<Int, ByteArray> {
+private fun buildDnsQueryPacket(hostname: String, queryType: Int = 1): Pair<Int, ByteArray> {
     val txId = DNS_TXID_RANDOM.nextInt(65535) + 1
     val baos = ByteArrayOutputStream()
     val dos = DataOutputStream(baos)
@@ -48,15 +49,15 @@ private fun buildDnsQueryPacket(hostname: String): Pair<Int, ByteArray> {
         dos.write(bytes)
     }
     dos.writeByte(0) // Root null terminator
-    // QTYPE: A (1)
-    dos.writeShort(1)
+    // QTYPE: A (1) or AAAA (28)
+    dos.writeShort(queryType)
     // QCLASS: IN (1)
     dos.writeShort(1)
     return txId to baos.toByteArray()
 }
 
 /**
- * Parses an RFC-1035 DNS response packet and extracts IPv4 addresses.
+ * Parses an RFC-1035 DNS response packet and extracts IPv4 (A) and IPv6 (AAAA) addresses.
  */
 private fun parseDnsResponse(buffer: ByteArray, length: Int, hostname: String, expectedTxId: Int): List<InetAddress>? {
     if (length < 12) return null
@@ -93,6 +94,10 @@ private fun parseDnsResponse(buffer: ByteArray, length: Int, hostname: String, e
                 val ipBytes = ByteArray(4)
                 dis.readFully(ipBytes)
                 results.add(InetAddress.getByAddress(hostname, ipBytes))
+            } else if (type == 28 && rdLength == 16) { // Type AAAA (IPv6)
+                val ipBytes = ByteArray(16)
+                dis.readFully(ipBytes)
+                results.add(InetAddress.getByAddress(hostname, ipBytes))
             } else {
                 dis.skipBytes(rdLength)
             }
@@ -119,12 +124,12 @@ private fun skipDnsName(bais: ByteArrayInputStream) {
 /**
  * Sends a UDP DNS query to a specific DNS server IP on port 53.
  */
-fun queryUdpDns(hostname: String, dnsServerIp: String, timeoutMs: Int = 1500): List<InetAddress>? {
+fun queryUdpDns(hostname: String, dnsServerIp: String, timeoutMs: Int = 1500, queryType: Int = 1): List<InetAddress>? {
     var socket: DatagramSocket? = null
     return try {
         socket = DatagramSocket()
         socket.soTimeout = timeoutMs
-        val (txId, query) = buildDnsQueryPacket(hostname)
+        val (txId, query) = buildDnsQueryPacket(hostname, queryType)
         val serverAddr = InetAddress.getByName(dnsServerIp)
         val packet = DatagramPacket(query, query.size, serverAddr, 53)
         socket.send(packet)
@@ -204,52 +209,32 @@ class ResilientFallbackDns internal constructor(
         enableDualThreadPrimary: Boolean = false
     ) : this(
         quad9DohLazy = lazy {
-            DnsOverHttps.Builder()
-                .client(fastDohClient(bootstrapClient))
-                .url("https://dns10.quad9.net/dns-query".toHttpUrl())
-                .bootstrapDnsHosts(listOf(
-                    InetAddress.getByName("9.9.9.10"),
-                    InetAddress.getByName("149.112.112.10"),
-                    InetAddress.getByName("2620:fe::10"),
-                    InetAddress.getByName("2620:fe::fe:10")
-                ))
-                .build()
+            buildAdaptiveDoh(
+                fastDohClient(bootstrapClient),
+                "https://dns10.quad9.net/dns-query",
+                listOf("9.9.9.10", "149.112.112.10", "2620:fe::10", "2620:fe::fe:10")
+            )
         },
         mozillaCloudflareDohLazy = lazy {
-            DnsOverHttps.Builder()
-                .client(fastDohClient(bootstrapClient))
-                .url("https://mozilla.cloudflare-dns.com/dns-query".toHttpUrl())
-                .bootstrapDnsHosts(listOf(
-                    InetAddress.getByName("1.1.1.1"),
-                    InetAddress.getByName("1.0.0.1"),
-                    InetAddress.getByName("2606:4700:4700::1111"),
-                    InetAddress.getByName("2606:4700:4700::1001")
-                ))
-                .build()
+            buildAdaptiveDoh(
+                fastDohClient(bootstrapClient),
+                "https://mozilla.cloudflare-dns.com/dns-query",
+                listOf("1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001")
+            )
         },
         googleDohLazy = lazy {
-            DnsOverHttps.Builder()
-                .client(fastDohClient(bootstrapClient))
-                .url("https://dns.google/dns-query".toHttpUrl())
-                .bootstrapDnsHosts(listOf(
-                    InetAddress.getByName("8.8.8.8"),
-                    InetAddress.getByName("8.8.4.4"),
-                    InetAddress.getByName("2001:4860:4860::8888"),
-                    InetAddress.getByName("2001:4860:4860::8844")
-                ))
-                .build()
+            buildAdaptiveDoh(
+                fastDohClient(bootstrapClient),
+                "https://dns.google/dns-query",
+                listOf("8.8.8.8", "8.8.4.4", "2001:4860:4860::8888", "2001:4860:4860::8844")
+            )
         },
         adguardDohLazy = lazy {
-            DnsOverHttps.Builder()
-                .client(fastDohClient(bootstrapClient))
-                .url("https://unfiltered.adguard-dns.com/dns-query".toHttpUrl())
-                .bootstrapDnsHosts(listOf(
-                    InetAddress.getByName("94.140.14.140"),
-                    InetAddress.getByName("94.140.14.141"),
-                    InetAddress.getByName("2a10:50c0::1:ff"),
-                    InetAddress.getByName("2a10:50c0::2:ff")
-                ))
-                .build()
+            buildAdaptiveDoh(
+                fastDohClient(bootstrapClient),
+                "https://unfiltered.adguard-dns.com/dns-query",
+                listOf("94.140.14.140", "94.140.14.141", "2a10:50c0::1:ff", "2a10:50c0::2:ff")
+            )
         },
         enableDualThreadPrimary = enableDualThreadPrimary
     )
@@ -263,11 +248,18 @@ class ResilientFallbackDns internal constructor(
                 .readTimeout(1500L, TimeUnit.MILLISECONDS)
                 .writeTimeout(1500L, TimeUnit.MILLISECONDS)
                 .callTimeout(2000L, TimeUnit.MILLISECONDS)
+                .eventListenerFactory(SafeDns.ipv6EventListenerFactory())
                 .build()
     }
 
-    private val primaryPlainIps = listOf("9.9.9.10", "149.112.112.10", "1.1.1.1", "1.0.0.1")
-    private val secondaryPlainIps = listOf("8.8.8.8", "8.8.4.4", "94.140.14.140", "94.140.14.141")
+    private val primaryPlainIps = listOf(
+        "9.9.9.10", "149.112.112.10", "1.1.1.1", "1.0.0.1",
+        "2620:fe::10", "2606:4700:4700::1111"
+    )
+    private val secondaryPlainIps = listOf(
+        "8.8.8.8", "8.8.4.4", "94.140.14.140", "94.140.14.141",
+        "2001:4860:4860::8888", "2a10:50c0::1:ff"
+    )
 
     private fun lookupPrimarySequential(hostname: String, deadline: Long): List<InetAddress>? {
         try {
@@ -362,20 +354,12 @@ class ResilientFallbackDns internal constructor(
 
         if (System.currentTimeMillis() < deadline) {
             // 3. Primary Plain DNS (UDP 53): Quad9 -> Cloudflare
-            for (ip in primaryPlainIps) {
-                val res = queryUdpDns(hostname, ip, timeoutMs = 1000)
-                if (!res.isNullOrEmpty()) return res
-                if (System.currentTimeMillis() >= deadline) break
-            }
+            queryUdpPlainList(hostname, primaryPlainIps, deadline)?.let { return it }
         }
 
         if (System.currentTimeMillis() < deadline) {
             // 4. Secondary Plain DNS (UDP 53): Google -> AdGuard
-            for (ip in secondaryPlainIps) {
-                val res = queryUdpDns(hostname, ip, timeoutMs = 1000)
-                if (!res.isNullOrEmpty()) return res
-                if (System.currentTimeMillis() >= deadline) break
-            }
+            queryUdpPlainList(hostname, secondaryPlainIps, deadline)?.let { return it }
         }
 
         // 5. Final Fallback to Android System DNS
@@ -383,11 +367,24 @@ class ResilientFallbackDns internal constructor(
     }
 }
 
+private fun queryUdpPlainList(hostname: String, ips: List<String>, deadline: Long): List<InetAddress>? {
+    val staticAddrs = ips.mapNotNull { try { InetAddress.getByName(it) } catch (_: Throwable) { null } }
+    val ordered = SafeDns.orderByIpFamilyHealth(staticAddrs)
+    val preferV6 = !SafeDns.hasUsableIpv4() && SafeDns.shouldQueryIpv6()
+    val primaryType = if (preferV6) 28 else 1
+    for (serverAddr in ordered) {
+        val ip = serverAddr.hostAddress ?: continue
+        val res = queryUdpDns(hostname, ip, timeoutMs = 1000, queryType = primaryType)
+        if (!res.isNullOrEmpty()) return res
+        if (System.currentTimeMillis() >= deadline) break
+    }
+    return null
+}
+
 /**
  * In-Memory High-Performance TTL DNS Cache.
- * Caches successfully resolved DNS records for 5 minutes with bounded capacity (512 entries).
- * Completely eliminates repeated DoH and plain UDP round trips during HLS/DASH chunk streaming
- * and API queries, reducing lookup latency from ~50-150ms to 0.0ms.
+ * Caches successfully resolved DNS records for 5 minutes with bounded capacity (512 entries),
+ * automatically invalidating entries whenever the OS active network or IPv6 health changes.
  */
 class CachedDns(
     private val delegate: Dns,
@@ -396,7 +393,8 @@ class CachedDns(
 ) : Dns {
     private data class CacheEntry(
         val addresses: List<InetAddress>,
-        val expiresAtMs: Long
+        val expiresAtMs: Long,
+        val epoch: Int
     )
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
@@ -405,20 +403,21 @@ class CachedDns(
         parseNumericAddress(hostname)?.let { return it }
 
         val now = System.currentTimeMillis()
+        val epoch = SafeDns.networkEpoch()
         val entry = cache[hostname]
-        if (entry != null && entry.expiresAtMs > now) {
+        if (entry != null && entry.expiresAtMs > now && entry.epoch == epoch) {
             return entry.addresses
         }
 
         val addresses = delegate.lookup(hostname)
         if (addresses.isNotEmpty()) {
             if (cache.size >= maxCapacity) {
-                cache.entries.removeIf { it.value.expiresAtMs <= now }
+                cache.entries.removeIf { it.value.expiresAtMs <= now || it.value.epoch != epoch }
                 if (cache.size >= maxCapacity) {
                     cache.clear()
                 }
             }
-            cache[hostname] = CacheEntry(addresses, now + ttlMs)
+            cache[hostname] = CacheEntry(addresses, now + ttlMs, epoch)
         }
         return addresses
     }
@@ -436,7 +435,47 @@ private val sharedDohBootstrapClient: OkHttpClient by lazy {
         .readTimeout(1500L, TimeUnit.MILLISECONDS)
         .writeTimeout(1500L, TimeUnit.MILLISECONDS)
         .callTimeout(2000L, TimeUnit.MILLISECONDS)
+        .eventListenerFactory(SafeDns.ipv6EventListenerFactory())
         .build()
+}
+
+private fun buildAdaptiveDoh(bootstrapClient: OkHttpClient, url: String, ips: List<String>): Dns {
+    val parsedUrl = url.toHttpUrl()
+    val staticHosts = ips.mapNotNull {
+        try {
+            InetAddress.getByName(it)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+    val healthAwareClient = bootstrapClient.newBuilder()
+        .dns(Dns { hostname ->
+            val candidates = if (hostname.equals(parsedUrl.host, ignoreCase = true) && staticHosts.isNotEmpty()) {
+                staticHosts
+            } else {
+                Dns.SYSTEM.lookup(hostname)
+            }
+            SafeDns.orderByIpFamilyHealth(candidates)
+        })
+        .build()
+
+    val dohDual by lazy {
+        DnsOverHttps.Builder()
+            .client(healthAwareClient)
+            .url(parsedUrl)
+            .includeIPv6(true)
+            .build()
+    }
+    val dohV4Only by lazy {
+        DnsOverHttps.Builder()
+            .client(healthAwareClient)
+            .url(parsedUrl)
+            .includeIPv6(false)
+            .build()
+    }
+    return Dns { hostname ->
+        (if (SafeDns.shouldQueryIpv6()) dohDual else dohV4Only).lookup(hostname)
+    }
 }
 
 /**
@@ -451,14 +490,7 @@ fun OkHttpClient.Builder.addGenericDns(url: String, ips: List<String>): OkHttpCl
         SafeDns(
             CachedDns(
                 object : Dns {
-                    private val doh by lazy {
-                        DnsOverHttps
-                            .Builder()
-                            .client(sharedDohBootstrapClient)
-                            .url(url.toHttpUrl())
-                            .bootstrapDnsHosts(ips.map { InetAddress.getByName(it) })
-                            .build()
-                    }
+                    private val doh by lazy { buildAdaptiveDoh(sharedDohBootstrapClient, url, ips) }
 
                     override fun lookup(hostname: String): List<InetAddress> {
                         parseNumericAddress(hostname)?.let { return it }
@@ -469,12 +501,7 @@ fun OkHttpClient.Builder.addGenericDns(url: String, ips: List<String>): OkHttpCl
                         } catch (_: Throwable) {}
 
                         if (System.currentTimeMillis() < deadline) {
-                            // Plain DNS fallback using the provider's bootstrap IPs (IPv4 only for UDP port 53 A-record queries)
-                            for (ip in ips.filterNot { it.contains(':') }) {
-                                val res = queryUdpDns(hostname, ip, timeoutMs = 1000)
-                                if (!res.isNullOrEmpty()) return res
-                                if (System.currentTimeMillis() >= deadline) break
-                            }
+                            queryUdpPlainList(hostname, ips, deadline)?.let { return it }
                         }
 
                         // Final fallback to System DNS

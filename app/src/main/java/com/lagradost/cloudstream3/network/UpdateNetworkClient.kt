@@ -95,6 +95,7 @@ object UpdateNetworkClient {
             .writeTimeout(15, TimeUnit.SECONDS)
             // SSRF protection: DNS-layer inspection blocks private/loopback addresses
             .dns(SafeDns(okhttp3.Dns.SYSTEM, allowLan = { false }))
+            .eventListenerFactory(SafeDns.ipv6EventListenerFactory())
             // Certificate pinning: reject any certificate chain not matching GitHub's known CAs.
             // Hard-fail: no fallback to system trust store. If pins are stale after a GitHub
             // certificate rotation, the user must update the app.

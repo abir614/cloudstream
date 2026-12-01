@@ -40,6 +40,7 @@ import com.lagradost.cloudstream3.domain.engine.OnDeviceNsfwClassifier
 import com.lagradost.cloudstream3.utils.AppContextUtils.isNsfwEnabled
 import com.lagradost.cloudstream3.utils.AppContextUtils.shouldCensorPosters
 import kotlinx.coroutines.Dispatchers
+import com.lagradost.cloudstream3.network.SafeDns
 import com.lagradost.cloudstream3.network.applyDnsPreference
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -96,6 +97,7 @@ object ImageLoader {
     }
 
     private fun buildImageHttpClient(context: PlatformContext): OkHttpClient {
+        SafeDns.registerConnectivityMonitor(context)
         val tier = DeviceProfile.tier(context)
         val isPotato = DeviceProfile.isUltraPotato(context)
         val dispatcher = Dispatcher().apply {
@@ -140,6 +142,7 @@ object ImageLoader {
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .followRedirects(true)
             .followSslRedirects(true)
+            .eventListenerFactory(SafeDns.ipv6EventListenerFactory())
             .addNetworkInterceptor { chain ->
                 val response = chain.proceed(chain.request())
                 if (response.isSuccessful) {

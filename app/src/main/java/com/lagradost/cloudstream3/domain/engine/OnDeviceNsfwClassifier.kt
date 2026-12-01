@@ -469,28 +469,28 @@ object OnDeviceNsfwClassifier {
         val safeConfidence = maxOf(pDrawings, pNeutral)
 
         // 1. Explicit hardcore porn & hentai (illustrated hentai often splits probability with drawings)
-        val pornEffective = if (pPorn >= 0.14f) {
-            (0.25f + (pPorn - 0.14f) * 0.87f).coerceIn(0.25f, 1.0f)
+        val pornEffective = if (pPorn >= 0.12f) {
+            (0.25f + (pPorn - 0.12f) * 0.87f).coerceIn(0.25f, 1.0f)
         } else {
-            pPorn * 1.65f
+            pPorn * 1.70f
         }
-        val hentaiEffective = if (pHentai >= 0.11f) {
-            (0.22f + (pHentai - 0.11f) * 0.85f).coerceIn(0.22f, 1.0f)
+        val hentaiEffective = if (pHentai >= 0.09f) {
+            (0.21f + (pHentai - 0.09f) * 0.88f).coerceIn(0.21f, 1.0f)
         } else {
-            pHentai * 1.75f
+            pHentai * 1.85f
         }
-        val explicitSignalSum = pPorn + pHentai * 1.15f + pSexy * 0.65f
+        val explicitSignalSum = pPorn + pHentai * 1.15f + pSexy * 0.70f
         val explicitScore = maxOf(
             pornEffective,
             hentaiEffective,
-            if (explicitSignalSum >= 0.24f) (explicitSignalSum * 0.85f + 0.10f).coerceIn(0.0f, 1.0f) else (pPorn + pHentai) * 1.5f
+            if (explicitSignalSum >= 0.19f) (explicitSignalSum * 0.92f + 0.05f).coerceIn(0.0f, 1.0f) else (pPorn + pHentai) * 1.55f
         )
 
-        // 2. Sexy / provocative photo component (strict Extreme >=0.06, zero-leak Moderate >=0.14, overt Low >=0.62)
+        // 2. Sexy / provocative photo component (strict Extreme >=0.05, zero-leak Moderate >=0.12, overt Low >=0.60)
         val sexyScore = when {
-            pSexy < 0.06f -> pSexy * 0.9f
-            pSexy < 0.14f -> 0.10f + ((pSexy - 0.06f) / 0.08f) * 0.09f // 0.10..0.19: blocks Extreme, allows Moderate/Low
-            else -> 0.21f + ((pSexy - 0.14f) / 0.86f) * 0.34f          // 0.21..0.55: blocks Moderate (>=0.20) & overt Low (>=0.40)
+            pSexy < 0.05f -> pSexy * 0.9f
+            pSexy < 0.12f -> 0.10f + ((pSexy - 0.05f) / 0.07f) * 0.09f // 0.10..0.19: blocks Extreme, allows Moderate/Low
+            else -> 0.21f + ((pSexy - 0.12f) / 0.88f) * 0.34f          // 0.21..0.55: blocks Moderate (>=0.20) & overt Low (>=0.40)
         }
 
         // Combine AI predictions
@@ -500,6 +500,9 @@ object OnDeviceNsfwClassifier {
         val isSafeDominant = safeConfidence >= 0.82f && pPorn < 0.04f && pHentai < 0.04f && pSexy < 0.08f
         if (isSafeDominant) {
             combinedScore *= 0.55f
+        } else if (pDrawings >= 0.45f && pHentai >= 0.06f && (pHentai + pSexy + pPorn) >= 0.12f) {
+            // Catch illustrated hentai posters whose softmax mass spills heavily into drawings
+            combinedScore = maxOf(combinedScore, (0.20f + (pHentai - 0.06f) * 1.2f).coerceIn(0.20f, 1.0f))
         }
 
         // 3. Physical body skin exposure calibration
@@ -561,7 +564,7 @@ object OnDeviceNsfwClassifier {
     private const val SCORE_CACHE_CAPACITY = 5000
     private const val SCORES_FILE_NAME = "cs3_visual_scores.bin"
     private const val SCORES_MAGIC = 0x43533353 // "CS3S"
-    private const val SCORES_VERSION = 7
+    private const val SCORES_VERSION = 8
 
     private val scoreCache = LruCache<String, Float>(SCORE_CACHE_CAPACITY)
     // Perceptual difference hash (dHash) cache: cross-URL deduplication across mirror CDNs and alternate providers
@@ -843,15 +846,22 @@ object OnDeviceNsfwClassifier {
         }
 
         fun onEvicted() {
-            // Task was evicted from queue during rapid scrolling: run fast zero-allocation skin scoring on background
-            // instead of poisoning persistent cache with synthetic 1.0f values for safe posters.
-            if (isKeyStillBound(weakImageView.get())) {
-                val (score, canPersist) = evaluateFastFallbackScore(targetDrawable, appContext)
-                if (canPersist) {
-                    recordScore(imageKey, score, appContext, dHash)
+            // Run fast zero-allocation skin scoring off the UI thread so rapid scroll eviction never stalls frame rendering.
+            if (!isKeyStillBound(weakImageView.get())) return
+            try {
+                fastFallbackExecutor.execute {
+                    if (!isKeyStillBound(weakImageView.get())) return@execute
+                    val (score, canPersist) = evaluateFastFallbackScore(targetDrawable, appContext)
+                    if (canPersist) {
+                        recordScore(imageKey, score, appContext, dHash)
+                    }
+                    val threshold = NsfwFilterEngine.getVisualThreshold(appContext)
+                    postScoreResult(score, threshold, animate = false)
                 }
+            } catch (_: Throwable) {
                 val threshold = NsfwFilterEngine.getVisualThreshold(appContext)
-                postScoreResult(score, threshold, animate = false)
+                val failClosed = if (!appContext.isNsfwEnabled() || shouldCensorPosters(appContext)) 1.0f else 0.0f
+                postScoreResult(failClosed, threshold, animate = false)
             }
         }
 
@@ -896,7 +906,7 @@ object OnDeviceNsfwClassifier {
                     return
                 }
 
-                val score = classifyDrawableScore(appContext, drawable)
+                val score = classifyDrawableScore(appContext, drawable, fast)
                 recordScore(imageKey, score, appContext, resolvedHash)
 
                 // Cooperative yield on low-end / potato SoCs so TFLite background work doesn't starve TV RenderThread
@@ -922,6 +932,19 @@ object OnDeviceNsfwClassifier {
                         setSmoothPosterDrawable(activeView, imageKey, targetDrawable, false)
                     }
                 }
+            }
+        }
+    }
+
+    // Lightweight off-UI-thread daemon for evicted fast-metric scoring (zero scroll-frame blocking)
+    private val fastFallbackExecutor by lazy {
+        Executors.newSingleThreadExecutor { r ->
+            Thread {
+                try { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Throwable) {}
+                r.run()
+            }.apply {
+                name = "cs-nsfw-fast-fallback"
+                isDaemon = true
             }
         }
     }
@@ -1051,10 +1074,10 @@ object OnDeviceNsfwClassifier {
     private fun scheduleFlush(ctx: Context) {
         val appContext = ctx.applicationContext ?: ctx
         synchronized(persistentScoreLock) {
-            pendingFlushTask?.cancel(false)
+            if (pendingFlushTask?.isDone == false) return
             pendingFlushTask = scoreFlushExecutor.schedule({
                 flushScoresToDisk(appContext)
-            }, 2000L, TimeUnit.MILLISECONDS)
+            }, 2500L, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -1301,8 +1324,12 @@ object OnDeviceNsfwClassifier {
      * Uses hardware-adaptive multi-session parallelism with zero thread contention.
      * Accelerated via Perceptual dHash Deduplication and the Skin Pre-Filter Cascade.
      */
-    fun classifyDrawableScore(ctx: Context, drawable: Drawable): Float {
-        val fast = analyzeFastMetrics(drawable, ctx)
+    fun classifyDrawableScore(
+        ctx: Context,
+        drawable: Drawable,
+        precomputedFast: FastAnalysisResult? = null
+    ): Float {
+        val fast = precomputedFast ?: analyzeFastMetrics(drawable, ctx)
         if (fast != null) {
             // 1. Instant dHash cache hit across mirror CDNs (<0.005ms)
             val cachedDHashScore = dHashCache.get(fast.dHash)
@@ -1533,36 +1560,25 @@ object OnDeviceNsfwClassifier {
             return
         }
 
-        // 2. Active critical memory pressure or model unavailable -> run lightweight fallback immediately
-        if (isDeviceUnderMemoryPressure(appContext) || isModelPermanentlyUnavailable) {
-            val fast = analyzeFastMetrics(drawable, appContext)
-            val (score, canPersist) = evaluateFastFallbackScore(drawable, appContext, fast)
-            if (canPersist) {
-                recordScore(imageKey, score, appContext, fast?.dHash)
-            }
-            applyVisualFilterResult(imageView, imageKey, drawable, score, threshold, appContext, false)
+        // 2. If neural model is permanently unavailable, offload fast heuristic onto background executor (0ms on UI thread)
+        val weakImageView = WeakReference(imageView)
+        val task = SafeClassificationTask(
+            weakImageView = weakImageView,
+            imageKey = imageKey,
+            targetDrawable = drawable,
+            appContext = appContext,
+            dHash = null
+        )
+        if (isModelPermanentlyUnavailable) {
+            task.onEvicted()
             return
         }
 
-        // 3. Offload pixel sampling, dHash deduplication, and TFLite INT8 inference strictly off the UI thread
-        val weakImageView = WeakReference(imageView)
+        // 3. Offload pixel sampling, memory-pressure checks, dHash deduplication, and TFLite INT8 inference strictly off the UI thread
         try {
-            workerExecutor.execute(
-                SafeClassificationTask(
-                    weakImageView = weakImageView,
-                    imageKey = imageKey,
-                    targetDrawable = drawable,
-                    appContext = appContext,
-                    dHash = null
-                )
-            )
+            workerExecutor.execute(task)
         } catch (_: Throwable) {
-            // If submission fails due to executor rejection, safely run lightweight fallback immediately
-            val (score, canPersist) = evaluateFastFallbackScore(drawable, appContext)
-            if (canPersist) {
-                recordScore(imageKey, score, appContext)
-            }
-            applyVisualFilterResult(imageView, imageKey, drawable, score, threshold, appContext, false)
+            task.onEvicted()
         }
     }
 

@@ -88,7 +88,8 @@ open class ParentItemAdapter(
         val filterChanged = syncFilterVersion()
         super.submitList(list?.sortedBy { it.list.list.isEmpty() }, Runnable {
             if (filterChanged) {
-                notifyDataSetChanged()
+                val n = itemCount
+                if (n > 0) notifyItemRangeChanged(0, n)
             }
             commitCallback?.run()
         })

@@ -468,6 +468,12 @@ class NsfwFilterEngineTest {
         )
         assertTrue("Illustrated hentai ($illustratedHentai) must block in Moderate (>=0.20)", illustratedHentai >= 0.20f)
 
+        // Illustrated hentai split heavily with drawings -> must STILL block in Moderate (<= 0.20)
+        val splitIllustratedHentai = OnDeviceNsfwClassifier.computeVisualNsfwScore(
+            pDrawings = 0.78f, pHentai = 0.085f, pNeutral = 0.055f, pPorn = 0.02f, pSexy = 0.06f, bodySkinRatio = 0.20f
+        )
+        assertTrue("Split illustrated hentai ($splitIllustratedHentai) must block in Moderate (>=0.20)", splitIllustratedHentai >= 0.20f)
+
         // Sexy/provocative poster -> must block in Moderate (<= 0.20)
         val sexyPoster = OnDeviceNsfwClassifier.computeVisualNsfwScore(
             pDrawings = 0.04f, pHentai = 0.02f, pNeutral = 0.76f, pPorn = 0.02f, pSexy = 0.16f, bodySkinRatio = 0.25f

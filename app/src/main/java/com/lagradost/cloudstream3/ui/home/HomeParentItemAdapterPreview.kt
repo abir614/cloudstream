@@ -464,25 +464,30 @@ class HomeParentItemAdapterPreview(
             previewViewpager.setPageTransformer(HomeScrollTransformer())
 
             val cacheSize = com.lagradost.cloudstream3.utils.DeviceProfile.getItemViewCacheSize(itemView.context)
+            val disableAnim = com.lagradost.cloudstream3.utils.DeviceProfile.isLowEnd(itemView.context) || isLayout(TV)
             previewViewpager.adapter = previewAdapter
             resumeRecyclerView.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
             resumeRecyclerView.setHasFixedSize(true)
             resumeRecyclerView.setItemViewCacheSize(cacheSize)
+            if (disableAnim) resumeRecyclerView.itemAnimator = null
             resumeRecyclerView.adapter = resumeAdapter
             bookmarkRecyclerView.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
             bookmarkRecyclerView.setHasFixedSize(true)
             bookmarkRecyclerView.setItemViewCacheSize(cacheSize)
+            if (disableAnim) bookmarkRecyclerView.itemAnimator = null
             bookmarkRecyclerView.adapter = bookmarkAdapter
 
             resumeRecyclerView.setLinearListLayout(
                 nextLeft = R.id.nav_rail_view,
                 nextRight = FOCUS_SELF
             )
+            (resumeRecyclerView.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = true
 
             bookmarkRecyclerView.setLinearListLayout(
                 nextLeft = R.id.nav_rail_view,
                 nextRight = FOCUS_SELF
             )
+            (bookmarkRecyclerView.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = true
 
             fixPaddingStatusbarMargin(topPadding)
 

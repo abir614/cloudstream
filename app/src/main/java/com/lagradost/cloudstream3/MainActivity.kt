@@ -408,11 +408,15 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             }
 
 
+        private val focusScreenLoc = IntArray(2)
+        private val focusDrawingRect = Rect()
+        private val focusTargetRect = Rect()
+
         fun centerView(view: View?) {
             if (view == null) return
             try {
                 // Skip expensive requestRectangleOnScreen relayout when focused card is already comfortably inside viewport (e.g., horizontal D-Pad scroll)
-                val loc = IntArray(2)
+                val loc = focusScreenLoc
                 view.getLocationOnScreen(loc)
                 val viewLeft = loc[0]
                 val viewTop = loc[1]
@@ -427,13 +431,15 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                     return
                 }
 
-                val r = Rect(0, 0, 0, 0)
+                val r = focusDrawingRect
+                r.setEmpty()
                 view.getDrawingRect(r)
                 val x = r.centerX()
                 val y = r.centerY()
                 val dx = r.width() / 2
                 val dy = screenHeight / 2
-                val r2 = Rect(x - dx, y - dy, x + dx, y + dy)
+                val r2 = focusTargetRect
+                r2.set(x - dx, y - dy, x + dx, y + dy)
                 view.requestRectangleOnScreen(r2, false)
             } catch (_: Throwable) {
             }
