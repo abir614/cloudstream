@@ -377,7 +377,7 @@ class HomeViewModel : ViewModel() {
     fun loadMoreHomeScrollResponses() {
         addJob = ioSafe {
             updatePreviewResponses(previewResponses, previewResponsesAdded, currentShuffledList, 1)
-            _preview.postValue(Resource.Success((previewResponsesAdded.size < currentShuffledList.size) to previewResponses))
+            _preview.postValue(Resource.Success((previewResponsesAdded.size < currentShuffledList.size) to previewResponses.toList()))
         }
     }
 
@@ -541,11 +541,15 @@ class HomeViewModel : ViewModel() {
                     }
                 }
 
+                val bannerUrlSet = bannerItems.mapTo(HashSet()) { it.posterUrl }
+                val dm = preloaderContext.resources.displayMetrics
+                val heroWidthPx = if (isLowEnd) dm.widthPixels.coerceIn(480, 720) else dm.widthPixels.coerceIn(720, 1280)
+                val heroHeightPx = if (isLowEnd) 360 else 640
+
                 // 2. Viewport-First Hardware-Adaptive Preload:
-                // Only preload the initial visible viewport (banners + first 4-8 rail posters) across ALL
-                // device tiers so Home opens quickly without blocking 40-180s on 512MB/H313 devices.
-                // Remaining offscreen posters are already metadata-checked above and classify lazily on scroll.
-                val initialLimit = budget.viewportPreloadCount.coerceIn(6, 10)
+                // Preload the visible viewport (banners at hero resolution + top rail posters) across ALL
+                // device tiers so hero banner #0 and first rows open sharply without eviction or lag.
+                val initialLimit = budget.viewportPreloadCount.coerceIn(10, 20)
                 val initialVisibleTargets = (bannerItems + allRailItems.take(initialLimit)).distinctBy { it.posterUrl }
 
                 val itemsToLoad = initialVisibleTargets.filter { target ->
@@ -559,7 +563,7 @@ class HomeViewModel : ViewModel() {
                 if (itemsToLoad.isNotEmpty()) {
                     val totalPosters = itemsToLoad.size
                     val posterMsg = preloaderContext.getString(R.string.loading_posters)
-                    val maxConcurrency = if (isLowEnd) budget.preloaderConcurrency.coerceIn(1, 2) else budget.preloaderConcurrency
+                    val maxConcurrency = if (isLowEnd) budget.preloaderConcurrency.coerceIn(2, 4) else budget.preloaderConcurrency
                     val pacingDelayMs = budget.pacingDelayMs
 
                     // True proportional progress tracking: Phase 2 covers the remaining 80% (20% -> 100%)
@@ -585,7 +589,10 @@ class HomeViewModel : ViewModel() {
                             async(Dispatchers.IO) {
                                 for (item in channel) {
                                     try {
-                                        val timeoutMs = if (isLowEnd) 2500L else 2000L
+                                        val isBannerTarget = bannerUrlSet.contains(item.posterUrl)
+                                        val timeoutMs = if (isBannerTarget) 4000L else if (isLowEnd) 2500L else 2000L
+                                        val targetW = if (isBannerTarget) heroWidthPx else posterWidthPx
+                                        val targetH = if (isBannerTarget) heroHeightPx else posterHeightPx
                                         withTimeoutOrNull(timeoutMs) {
                                             val needsSoftwareForFilter = shouldFilter &&
                                                 com.lagradost.cloudstream3.domain.engine.OnDeviceNsfwClassifier.getCachedScore(item.posterUrl, preloaderContext) == null &&
@@ -594,7 +601,7 @@ class HomeViewModel : ViewModel() {
                                                 .data(item.posterUrl)
                                                 .memoryCacheKey(item.posterUrl)
                                                 .diskCacheKey(item.posterUrl)
-                                                .size(width = posterWidthPx, height = posterHeightPx)
+                                                .size(width = targetW, height = targetH)
                                                 .precision(coil3.size.Precision.INEXACT)
                                                 .httpHeaders(NetworkHeaders.Builder().also { headerBuilder ->
                                                     headerBuilder["User-Agent"] = USER_AGENT
@@ -673,15 +680,19 @@ class HomeViewModel : ViewModel() {
                     emptyRowKeys.forEach { newExpandable.remove(it) }
                 }
 
-                // Rearrange preview banners and random items using only verified safe, available posters
+                // Preserve the already-preloaded preview items rather than re-shuffling into unpreloaded ones!
                 val safeHomeItems = newExpandable.values
                     .flatMap { it.list.list }
                     .filterNot { nsfwUrlsToRemove.contains(it.url) }
                     .distinctBy { it.url }
 
                 if (safeHomeItems.isNotEmpty()) {
-                    randomItems = context?.filterSearchResultByFilmQuality(safeHomeItems.shuffled())
-                        ?: safeHomeItems.shuffled()
+                    val safeUrls = safeHomeItems.mapTo(HashSet()) { it.url }
+                    val preservedRandom = randomItems.filter { safeUrls.contains(it.url) }
+                    randomItems = preservedRandom.ifEmpty {
+                        context?.filterSearchResultByFilmQuality(safeHomeItems.shuffled())
+                            ?: safeHomeItems.shuffled()
+                    }
                     _randomItems.postValue(randomItems)
                     currentShuffledList = randomItems
 
@@ -742,7 +753,9 @@ class HomeViewModel : ViewModel() {
             if (initialPreviews.isNotEmpty()) {
                 previewResponses.clear()
                 previewResponses.addAll(initialPreviews)
-                _preview.postValue(Resource.Success((previewResponsesAdded.size < currentShuffledList.size) to previewResponses))
+                previewResponsesAdded.clear()
+                initialPreviews.forEach { previewResponsesAdded.add(it.url) }
+                _preview.postValue(Resource.Success((previewResponsesAdded.size < currentShuffledList.size) to previewResponses.toList()))
 
                 // Asynchronously enrich with full metadata in background without stalling home screen
                 addJob?.cancel()
@@ -754,7 +767,7 @@ class HomeViewModel : ViewModel() {
                         3
                     )
                     if (previewResponses.isNotEmpty()) {
-                        _preview.postValue(Resource.Success((previewResponsesAdded.size < currentShuffledList.size) to previewResponses))
+                        _preview.postValue(Resource.Success((previewResponsesAdded.size < currentShuffledList.size) to previewResponses.toList()))
                     }
                 }
             }

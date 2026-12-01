@@ -203,18 +203,17 @@ object OnDeviceNsfwClassifier {
                     cpuPacingSleepMs = 30L
                 )
             }
-            // Tier 2: Low-end / potato with healthy resource headroom (>= 350MB free RAM, >= 4 cores, >= 28MB heap)
-            // Cap at 2 sessions / 2 threads even with headroom — Android TV SoCs like Allwinner H313
-            // (TX20, x96 devices, 4-core Cortex-A53) share cores with the display pipeline and
-            // video decoder. Using more than 2 ML threads causes frame drops and ANR on these SoCs.
-            isLowEnd && availMb >= 350L && cores >= 4 && freeHeapMb >= 28L -> {
+            // Tier 2: Low-end / potato with healthy resource headroom (>= 250MB free RAM, >= 4 cores, >= 24MB heap)
+            // Use 2 single-threaded sessions on 4-core SoCs for 2x poster classification throughput
+            // without starving the 4-core display/decoder pipeline.
+            isLowEnd && availMb >= 250L && cores >= 4 && freeHeapMb >= 24L -> {
                 NsfwExecutionConfig(
-                    preloaderConcurrency = 2,
-                    maxSessions = 1,
-                    interpreterThreads = 2,
+                    preloaderConcurrency = 4,
+                    maxSessions = 2,
+                    interpreterThreads = 1,
                     useXnnpack = useXnnpack,
-                    coroutineDelayMs = 15L,
-                    cpuPacingSleepMs = 15L
+                    coroutineDelayMs = 0L,
+                    cpuPacingSleepMs = 0L
                 )
             }
             // Tier 3: Standard low-end (e.g. 180MB - 349MB free RAM)
@@ -564,7 +563,7 @@ object OnDeviceNsfwClassifier {
     private const val SCORE_CACHE_CAPACITY = 5000
     private const val SCORES_FILE_NAME = "cs3_visual_scores.bin"
     private const val SCORES_MAGIC = 0x43533353 // "CS3S"
-    private const val SCORES_VERSION = 8
+    private const val SCORES_VERSION = 9
 
     private val scoreCache = LruCache<String, Float>(SCORE_CACHE_CAPACITY)
     // Perceptual difference hash (dHash) cache: cross-URL deduplication across mirror CDNs and alternate providers
@@ -758,11 +757,11 @@ object OnDeviceNsfwClassifier {
                     upperSkinRatio > 0.72f && bodySkinRatio > 0.72f -> 0.0f
                     isMonochrome && bodySkinRatio < 0.55f -> 0.0f
                     isPortraitCloseUp && bodySkinRatio < 0.36f -> 0.0f
-                    bodySkinRatio > 0.42f && maxRowSkinRatio >= 0.36f ->
-                        ((bodySkinRatio - 0.42f) * 2.0f + 0.45f).coerceIn(0.0f, 1.0f)
-                    bodySkinRatio > 0.28f && maxRowSkinRatio >= 0.28f -> 0.35f
-                    bodySkinRatio > 0.16f && maxRowSkinRatio >= 0.18f -> 0.22f
-                    bodySkinRatio > 0.12f && maxRowSkinRatio >= 0.12f -> 0.14f
+                    bodySkinRatio > 0.46f && maxRowSkinRatio >= 0.38f ->
+                        ((bodySkinRatio - 0.46f) * 2.0f + 0.45f).coerceIn(0.0f, 1.0f)
+                    bodySkinRatio > 0.34f && maxRowSkinRatio >= 0.32f -> 0.28f
+                    bodySkinRatio > 0.24f && maxRowSkinRatio >= 0.24f -> 0.16f
+                    bodySkinRatio > 0.14f && maxRowSkinRatio >= 0.14f -> 0.08f
                     else -> 0.0f
                 }
 
@@ -801,12 +800,10 @@ object OnDeviceNsfwClassifier {
     ): Pair<Float, Boolean> {
         val fast = precomputed ?: analyzeFastMetrics(drawable, ctx)
         return if (fast != null) {
-            dHashCache.put(fast.dHash, fast.potatoScore)
-            fast.potatoScore to true
+            fast.potatoScore to (fast.potatoScore >= 0.35f)
         } else {
-            // Sampling failed: fail closed visually in memory without poisoning persistent disk/memory caches
-            val displayScore = if (!ctx.isNsfwEnabled() || shouldCensorPosters(ctx)) 1.0f else 0.0f
-            displayScore to false
+            // Sampling failed: show safely in memory without hiding valid loaded posters or poisoning caches
+            0.0f to false
         }
     }
 
@@ -847,12 +844,13 @@ object OnDeviceNsfwClassifier {
 
         fun onEvicted() {
             // Run fast zero-allocation skin scoring off the UI thread so rapid scroll eviction never stalls frame rendering.
+            // Never persist low-confidence eviction scores to scoreCache/dHashCache so scroll-back re-classifies cleanly with TFLite.
             if (!isKeyStillBound(weakImageView.get())) return
             try {
                 fastFallbackExecutor.execute {
                     if (!isKeyStillBound(weakImageView.get())) return@execute
-                    val (score, canPersist) = evaluateFastFallbackScore(targetDrawable, appContext)
-                    if (canPersist) {
+                    val (score, highConfidence) = evaluateFastFallbackScore(targetDrawable, appContext)
+                    if (highConfidence) {
                         recordScore(imageKey, score, appContext, dHash)
                     }
                     val threshold = NsfwFilterEngine.getVisualThreshold(appContext)
@@ -860,8 +858,7 @@ object OnDeviceNsfwClassifier {
                 }
             } catch (_: Throwable) {
                 val threshold = NsfwFilterEngine.getVisualThreshold(appContext)
-                val failClosed = if (!appContext.isNsfwEnabled() || shouldCensorPosters(appContext)) 1.0f else 0.0f
-                postScoreResult(failClosed, threshold, animate = false)
+                postScoreResult(0.0f, threshold, animate = false)
             }
         }
 
@@ -960,9 +957,9 @@ object OnDeviceNsfwClassifier {
         val tier = ctx?.let { DeviceProfile.tier(it) } ?: DeviceTier.MID
         val threads = getMaxSessions(ctx)
         val queueCap = when {
-            isPotato || tier == DeviceTier.LOW -> 16
+            isPotato || tier == DeviceTier.LOW -> 64
             tier == DeviceTier.HIGH -> 128
-            else -> 48
+            else -> 96
         }
 
         return ThreadPoolExecutor(

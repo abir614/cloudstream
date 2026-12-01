@@ -171,19 +171,19 @@ object DeviceProfile {
         return when (tier(ctx)) {
             DeviceTier.LOW -> if (isPotato) {
                 NetworkTierConfig(
-                    maxRequests = 16,
-                    maxRequestsPerHost = 4,
-                    maxIdleConnections = 2,
-                    keepAliveDurationMinutes = 1L,
+                    maxRequests = 24,
+                    maxRequestsPerHost = 10,
+                    maxIdleConnections = 6,
+                    keepAliveDurationMinutes = 2L,
                     connectTimeoutSeconds = 15L,
                     readTimeoutSeconds = 25L,
                     diskCacheMaxBytes = 12L * 1024 * 1024 // 12 MiB for ultra-potato storage
                 )
             } else {
                 NetworkTierConfig(
-                    maxRequests = 32,
-                    maxRequestsPerHost = 10,
-                    maxIdleConnections = 6,
+                    maxRequests = 40,
+                    maxRequestsPerHost = 14,
+                    maxIdleConnections = 10,
                     keepAliveDurationMinutes = 2L,
                     connectTimeoutSeconds = 15L,
                     readTimeoutSeconds = 25L,
@@ -325,9 +325,9 @@ object DeviceProfile {
                 cpuCores = cores,
                 isLowMemory = false,
                 isLowEnd = true,
-                viewportPreloadCount = if (isPotato) 4 else 6,
-                preloaderConcurrency = 2,
-                pacingDelayMs = if (isPotato) 20L else 10L,
+                viewportPreloadCount = if (isPotato) 10 else 14,
+                preloaderConcurrency = if (cores >= 4) 4 else 2,
+                pacingDelayMs = if (isPotato && cores < 4) 15L else 0L,
                 useRgb565 = true,
                 allowHardwareBitmaps = false
             )

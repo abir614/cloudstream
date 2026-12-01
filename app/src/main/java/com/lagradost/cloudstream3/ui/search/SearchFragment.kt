@@ -88,6 +88,7 @@ import com.lagradost.cloudstream3.utils.SubtitleHelper
 import com.lagradost.cloudstream3.utils.BackPressedCallbackHelper.attachBackPressedCallback
 import com.lagradost.cloudstream3.utils.BackPressedCallbackHelper.detachBackPressedCallback
 import com.lagradost.cloudstream3.utils.UIHelper.dismissSafe
+import com.lagradost.cloudstream3.utils.UIHelper.enableFocusDrawingOrder
 import com.lagradost.cloudstream3.utils.UIHelper.fixSystemBarsPadding
 import com.lagradost.cloudstream3.utils.UIHelper.getSpanCount
 import com.lagradost.cloudstream3.utils.UIHelper.hideKeyboard
@@ -337,6 +338,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 "tv_no_focus_tag"
             searchAutofitResults.setRecycledViewPool(SearchAdapter.sharedPool)
             searchAutofitResults.setHasFixedSize(true)
+            searchAutofitResults.enableFocusDrawingOrder()
             context?.let { ctx ->
                 searchAutofitResults.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(ctx))
                 if (DeviceProfile.isLowEnd(ctx) || isLayout(TV)) {
@@ -761,6 +763,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
 
             searchMasterRecycler.setRecycledViewPool(ParentItemAdapter.sharedPool)
             searchMasterRecycler.setHasFixedSize(true)
+            searchMasterRecycler.enableFocusDrawingOrder()
             context?.let { ctx ->
                 searchMasterRecycler.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(ctx))
                 if (DeviceProfile.isLowEnd(ctx) || isLayout(TV)) {

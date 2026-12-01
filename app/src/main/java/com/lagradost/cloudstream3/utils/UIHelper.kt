@@ -741,6 +741,21 @@ object UIHelper {
             }
         }
 
+        // Ensure the focused child and row always draw last (above left/right and top/bottom neighbors)
+        // on every GPU, including low-end/software-fallback SoCs where translationZ stays 0f.
+        (this.parent as? RecyclerView)?.let { rv ->
+            rv.enableFocusDrawingOrder()
+            rv.invalidate()
+        }
+        horizontalContainer?.let { rv ->
+            rv.enableFocusDrawingOrder()
+            rv.invalidate()
+        }
+        (rowContainer?.parent as? RecyclerView)?.let { rv ->
+            rv.enableFocusDrawingOrder()
+            rv.invalidate()
+        }
+
         // Hoist the entire parent row and horizontal rail above adjacent rows on capable GPUs;
         // skip costly RenderNode elevation/shadow recomputations on low-end/software-fallback GPUs.
         if (!lowEndGpu) {
@@ -824,6 +839,32 @@ object UIHelper {
             .setDuration(effectiveDuration)
             .setInterpolator(android.view.animation.DecelerateInterpolator(2.0f))
             .start()
+    }
+
+    /**
+     * Ensures whichever child holds focus inside a [RecyclerView] is drawn last,
+     * preventing scaled focus cards from clipping behind right/bottom neighbors without requiring elevation shadows.
+     */
+    fun RecyclerView.enableFocusDrawingOrder() {
+        if (isChildrenDrawingOrderEnabled) return
+        isChildrenDrawingOrderEnabled = true
+        setChildDrawingOrderCallback { childCount, i ->
+            var focusedIndex = -1
+            for (idx in 0 until childCount) {
+                val child = getChildAt(idx)
+                if (child != null && (child.isFocused || child.hasFocus())) {
+                    focusedIndex = idx
+                    break
+                }
+            }
+            if (focusedIndex < 0 || focusedIndex >= childCount) {
+                i
+            } else when {
+                i == childCount - 1 -> focusedIndex
+                i >= focusedIndex -> i + 1
+                else -> i
+            }
+        }
     }
 
     /**

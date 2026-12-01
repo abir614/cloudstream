@@ -302,7 +302,7 @@ abstract class BaseAdapter<
     companion object {
         val layoutManagerStates = hashMapOf<Int, HashMap<Int, Any?>>()
         fun clearImage(image: ImageView?) {
-            image?.dispose()
+            com.lagradost.cloudstream3.utils.ImageLoader.disposeRequest(image)
         }
 
         // Use the lowermost MASK_SIZE bits for the custom content,

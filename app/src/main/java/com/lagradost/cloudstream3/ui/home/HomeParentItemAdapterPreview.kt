@@ -43,6 +43,7 @@ import com.lagradost.cloudstream3.ui.search.SEARCH_ACTION_SHOW_METADATA
 import com.lagradost.cloudstream3.ui.search.SearchClickCallback
 import com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR
 import com.lagradost.cloudstream3.ui.settings.Globals.TV
+import com.lagradost.cloudstream3.utils.UIHelper.enableFocusDrawingOrder
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.utils.AppContextUtils.html
 import com.lagradost.cloudstream3.utils.AppContextUtils.setDefaultFocus
@@ -462,17 +463,20 @@ class HomeParentItemAdapterPreview(
                 }
             }
             previewViewpager.setPageTransformer(HomeScrollTransformer())
+            previewViewpager.offscreenPageLimit = 1
 
             val cacheSize = com.lagradost.cloudstream3.utils.DeviceProfile.getItemViewCacheSize(itemView.context)
             val disableAnim = com.lagradost.cloudstream3.utils.DeviceProfile.isLowEnd(itemView.context) || isLayout(TV)
             previewViewpager.adapter = previewAdapter
             resumeRecyclerView.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
             resumeRecyclerView.setHasFixedSize(true)
+            resumeRecyclerView.enableFocusDrawingOrder()
             resumeRecyclerView.setItemViewCacheSize(cacheSize)
             if (disableAnim) resumeRecyclerView.itemAnimator = null
             resumeRecyclerView.adapter = resumeAdapter
             bookmarkRecyclerView.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
             bookmarkRecyclerView.setHasFixedSize(true)
+            bookmarkRecyclerView.enableFocusDrawingOrder()
             bookmarkRecyclerView.setItemViewCacheSize(cacheSize)
             if (disableAnim) bookmarkRecyclerView.itemAnimator = null
             bookmarkRecyclerView.adapter = bookmarkAdapter
@@ -481,13 +485,13 @@ class HomeParentItemAdapterPreview(
                 nextLeft = R.id.nav_rail_view,
                 nextRight = FOCUS_SELF
             )
-            (resumeRecyclerView.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = true
+            (resumeRecyclerView.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = false
 
             bookmarkRecyclerView.setLinearListLayout(
                 nextLeft = R.id.nav_rail_view,
                 nextRight = FOCUS_SELF
             )
-            (bookmarkRecyclerView.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = true
+            (bookmarkRecyclerView.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = false
 
             fixPaddingStatusbarMargin(topPadding)
 
@@ -592,8 +596,15 @@ class HomeParentItemAdapterPreview(
                 is Resource.Success -> {
                     homePreviewShimmer?.stopShimmer()
                     homePreviewShimmer?.isGone = true
-                    previewAdapter.submitList(preview.value.second)
+                    val listSnapshot = preview.value.second.toList()
                     previewAdapter.hasMoreItems = preview.value.first
+                    previewAdapter.submitList(listSnapshot) {
+                        val currentPos = previewViewpager.currentItem
+                        val item = listSnapshot.getOrNull(currentPos)
+                        if (item != null) {
+                            onSelect(item, currentPos)
+                        }
+                    }
 
                     previewViewpager.isVisible = true
                     previewViewpagerText.isVisible = true
@@ -603,7 +614,7 @@ class HomeParentItemAdapterPreview(
                     }
                     // Explicitly bind the current item to ensure instant loading
                     val currentPos = previewViewpager.currentItem
-                    val item = preview.value.second.getOrNull(currentPos)
+                    val item = listSnapshot.getOrNull(currentPos)
                     if (item != null) {
                         onSelect(item, currentPos)
                     }

@@ -27,9 +27,16 @@ import com.lagradost.cloudstream3.utils.getImageFromDrawable
 
 class HomeScrollAdapter(
     val callback: ((View, Int, LoadResponse) -> Unit)
-) : NoStateAdapter<LoadResponse>(diffCallback = BaseDiffCallback(itemSame = { a, b ->
-    a.uniqueUrl == b.uniqueUrl && a.name == b.name
-})) {
+) : NoStateAdapter<LoadResponse>(diffCallback = BaseDiffCallback(
+    itemSame = { a, b ->
+        a.uniqueUrl == b.uniqueUrl && a.name == b.name
+    },
+    contentSame = { a, b ->
+        a.uniqueUrl == b.uniqueUrl &&
+            a.name == b.name &&
+            (a.backgroundPosterUrl ?: a.posterUrl) == (b.backgroundPosterUrl ?: b.posterUrl)
+    }
+)) {
     var hasMoreItems: Boolean = false
 
     override fun onCreateContent(parent: ViewGroup): ViewHolderState<Any> {

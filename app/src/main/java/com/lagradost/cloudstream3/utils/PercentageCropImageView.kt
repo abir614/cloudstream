@@ -86,9 +86,12 @@ class PercentageCropImageView : androidx.appcompat.widget.AppCompatImageView {
             if (d != null) {
                 val dWidth = d.intrinsicWidth
                 val dHeight = d.intrinsicHeight
-                val m = Matrix()
                 val vWidth = width - this.paddingLeft - this.paddingRight
                 val vHeight = height - this.paddingTop - this.paddingBottom
+                if (dWidth <= 0 || dHeight <= 0 || vWidth <= 0 || vHeight <= 0) {
+                    return
+                }
+                val m = Matrix()
                 val scale: Float
                 var dx = 0f
                 var dy = 0f
@@ -120,6 +123,11 @@ class PercentageCropImageView : androidx.appcompat.widget.AppCompatImageView {
         val changed = super.setFrame(l, t, r, b)
         myConfigureBounds()
         return changed
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        myConfigureBounds()
     }
 
     override fun setImageDrawable(d: Drawable?) {

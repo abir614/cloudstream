@@ -82,6 +82,7 @@ import com.lagradost.cloudstream3.utils.SubtitleHelper.getFlagFromIso
 import com.lagradost.cloudstream3.utils.TvChannelUtils
 import com.lagradost.cloudstream3.utils.UIHelper.colorFromAttribute
 import com.lagradost.cloudstream3.utils.UIHelper.dismissSafe
+import com.lagradost.cloudstream3.utils.UIHelper.enableFocusDrawingOrder
 import com.lagradost.cloudstream3.utils.UIHelper.fixSystemBarsPadding
 import com.lagradost.cloudstream3.utils.UIHelper.getSpanCount
 import com.lagradost.cloudstream3.utils.UIHelper.navigate
@@ -179,6 +180,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             // Span settings
             binding.homeExpandedRecycler.spanCount = context.getSpanCount(item.isHorizontalImages)
             binding.homeExpandedRecycler.setRecycledViewPool(SearchAdapter.sharedPool)
+            binding.homeExpandedRecycler.enableFocusDrawingOrder()
             binding.homeExpandedRecycler.adapter =
                 SearchAdapter(binding.homeExpandedRecycler,item.isHorizontalImages) { callback ->
                     handleSearchClickCallback(callback)
@@ -670,6 +672,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             )
             homeMasterRecycler.setRecycledViewPool(ParentItemAdapter.sharedPool)
             homeMasterRecycler.setHasFixedSize(true)
+            homeMasterRecycler.enableFocusDrawingOrder()
             context?.let { ctx ->
                 homeMasterRecycler.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(ctx))
                 if (DeviceProfile.isLowEnd(ctx) || DeviceProfile.isUltraPotato(ctx)) {

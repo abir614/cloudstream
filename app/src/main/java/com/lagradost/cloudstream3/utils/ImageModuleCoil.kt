@@ -22,6 +22,7 @@ import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
+import coil3.request.Disposable
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
@@ -103,11 +104,11 @@ object ImageLoader {
         val dispatcher = Dispatcher().apply {
             when (tier) {
                 DeviceTier.LOW -> if (isPotato) {
-                    maxRequests = 10
-                    maxRequestsPerHost = 4
+                    maxRequests = 24
+                    maxRequestsPerHost = 10
                 } else {
-                    maxRequests = 20
-                    maxRequestsPerHost = 6
+                    maxRequests = 40
+                    maxRequestsPerHost = 14
                 }
                 DeviceTier.MID -> {
                     maxRequests = 80
@@ -122,7 +123,7 @@ object ImageLoader {
 
         val connectionPool = ConnectionPool(
             maxIdleConnections = when (tier) {
-                DeviceTier.LOW -> if (isPotato) 6 else 12
+                DeviceTier.LOW -> if (isPotato) 10 else 16
                 DeviceTier.MID -> 24
                 DeviceTier.HIGH -> 48
             },
@@ -171,9 +172,9 @@ object ImageLoader {
         val config = DeviceProfile.getCoilConfig(context)
         val httpClient = getImageHttpClient(context)
         val coilDispatcher = when {
-            isPotato -> Dispatchers.IO.limitedParallelism(2)
-            tier == DeviceTier.LOW -> Dispatchers.IO.limitedParallelism(3)
-            else -> Dispatchers.IO.limitedParallelism(8)
+            isPotato -> Dispatchers.IO.limitedParallelism(4)
+            tier == DeviceTier.LOW -> Dispatchers.IO.limitedParallelism(6)
+            else -> Dispatchers.IO.limitedParallelism(10)
         }
 
         return ImageLoader.Builder(context)
@@ -254,6 +255,17 @@ object ImageLoader {
         }
     }
 
+    /** Disposes both Coil ViewTarget and custom target(...) requests tracked on an ImageView. */
+    fun disposeRequest(imageView: ImageView?) {
+        if (imageView == null) return
+        try {
+            (imageView.getTag(R.id.coil_image_disposable_tag) as? Disposable)?.dispose()
+            imageView.setTag(R.id.coil_image_disposable_tag, null)
+            imageView.dispose()
+        } catch (_: Throwable) {
+        }
+    }
+
     /** coil's built in loader attached w/ global synchronized instance **/
     private fun ImageView.loadImageInternal(
         imageData: Any?,
@@ -261,7 +273,7 @@ object ImageLoader {
         builder: ImageRequest.Builder.() -> Unit = {} // for placeholder, error & transformations
     ) {
         if (imageData == null) {
-            try { this.dispose() } catch (_: Throwable) {}
+            disposeRequest(this)
             this.setImageDrawable(null)
             this.setTag(R.id.coil_image_url_tag, null)
             this.setTag(R.id.coil_image_loaded_tag, null)
@@ -270,7 +282,7 @@ object ImageLoader {
         }
         // setImageResource is better than coil3 on resources due to attr
         if (imageData is Int) {
-            try { this.dispose() } catch (_: Throwable) {}
+            disposeRequest(this)
             this.setImageResource(imageData)
             this.setTag(R.id.coil_image_url_tag, null)
             this.setTag(R.id.coil_image_loaded_tag, null)
@@ -289,6 +301,7 @@ object ImageLoader {
             if ((imageData is String && NsfwFilterEngine.isNsfwText("", imageData, null, level)) ||
                 OnDeviceNsfwClassifier.isCachedNsfw(imageKey, context, level)
             ) {
+                disposeRequest(this)
                 applyCensoredPoster(this, imageKey)
                 return
             }
@@ -296,7 +309,7 @@ object ImageLoader {
             val level = NsfwFilterEngine.getFilterLevel(context)
             if (level == NsfwFilterLevel.EXTREME && (imageData is String)) {
                 if (imageData.isBlank() || imageData == "null" || (!imageData.startsWith("http://") && !imageData.startsWith("https://") && !imageData.startsWith("/"))) {
-                    try { this.dispose() } catch (_: Throwable) {}
+                    disposeRequest(this)
                     this.setImageDrawable(null)
                     this.setTag(R.id.coil_image_url_tag, imageKey)
                     this.setTag(R.id.coil_image_loaded_tag, null)
@@ -308,7 +321,7 @@ object ImageLoader {
             if ((imageData is String && NsfwFilterEngine.isNsfwText("", imageData, null, level)) ||
                 OnDeviceNsfwClassifier.isCachedNsfw(imageKey, context, level)
             ) {
-                try { this.dispose() } catch (_: Throwable) {}
+                disposeRequest(this)
                 this.setImageDrawable(null)
                 this.setTag(R.id.coil_image_url_tag, imageKey)
                 this.setTag(R.id.coil_image_loaded_tag, null)
@@ -324,6 +337,7 @@ object ImageLoader {
             return
         }
 
+        disposeRequest(this)
         this.setTag(R.id.coil_image_url_tag, imageKey)
         this.setTag(R.id.coil_image_loaded_tag, null)
         this.setTag(R.id.coil_image_filter_version_tag, null)
@@ -337,7 +351,7 @@ object ImageLoader {
         val allowHw = tier != DeviceTier.LOW && !isPotato && !hasPotentialBrokenHardware() && config.allowHardwareBitmaps
 
         // headers can be overridden by extensions.
-        this.load(imageData, SingletonImageLoader.get(context)) {
+        val requestDisposable = this.load(imageData, SingletonImageLoader.get(context)) {
             this.diskCacheKey(imageKey)
             this.memoryCacheKey(imageKey)
             this.precision(Precision.INEXACT)
@@ -398,11 +412,17 @@ object ImageLoader {
                             val drawable = result.asDrawable(context.resources)
                             val currentActiveTag = this@loadImageInternal.getTag(R.id.coil_image_url_tag)
                             if (currentActiveTag == imageKey) {
-                                OnDeviceNsfwClassifier.classifyAndApplyAsync(
-                                    imageView = this@loadImageInternal,
-                                    imageKey = imageKey,
-                                    drawable = drawable
-                                )
+                                if (OnDeviceNsfwClassifier.isCachedSafe(imageKey, context)) {
+                                    this@loadImageInternal.setImageDrawable(drawable)
+                                    this@loadImageInternal.setTag(R.id.coil_image_loaded_tag, imageKey)
+                                    this@loadImageInternal.setTag(R.id.coil_image_filter_version_tag, NsfwFilterEngine.configVersion.value)
+                                } else {
+                                    OnDeviceNsfwClassifier.classifyAndApplyAsync(
+                                        imageView = this@loadImageInternal,
+                                        imageKey = imageKey,
+                                        drawable = drawable
+                                    )
+                                }
                             }
                         } catch (_: Throwable) {
                             if (!isAdultAllowed) {
@@ -431,6 +451,7 @@ object ImageLoader {
                 )
             }
         }
+        this.setTag(R.id.coil_image_disposable_tag, requestDisposable)
     }
 
     private fun hasPotentialBrokenHardware(): Boolean = DeviceProfile.hasBrokenHardwareGpu()

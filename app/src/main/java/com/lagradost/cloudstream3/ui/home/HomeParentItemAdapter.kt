@@ -27,6 +27,7 @@ import com.lagradost.cloudstream3.ui.settings.Globals.TV
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.utils.AppContextUtils.isRecyclerScrollable
 import com.lagradost.cloudstream3.utils.DeviceProfile
+import com.lagradost.cloudstream3.utils.UIHelper.enableFocusDrawingOrder
 
 class LoadClickCallback(
     val action: Int = 0,
@@ -124,7 +125,8 @@ open class ParentItemAdapter(
                     nextRight = endFocus,
                 )
             }
-            (homeChildRecyclerview.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = true
+            homeChildRecyclerview.enableFocusDrawingOrder()
+            (homeChildRecyclerview.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.recycleChildrenOnDetach = false
             val resolvedUpId = homeChildRecyclerview.nextFocusUpId.let { raw ->
                 if (isLayout(TV) && raw == R.id.home_child_more_info) null else raw
             }
