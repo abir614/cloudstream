@@ -52,16 +52,61 @@ jobs:
           cargo ndk --locked -t armeabi-v7a -t arm64-v8a -t x86 -t x86_64 -o ../app/src/main/jniLibs build --release
           find ../app/src/main/jniLibs -name "*.so" -exec "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded {} +
 
-      - name: Run Lint & Unit Tests
-        run: ./gradlew assemblePrereleaseDebug lint check
+      - name: Assemble Prerelease Debug
+        id: assemble
+        run: |
+          set -o pipefail
+          ./gradlew assemblePrereleaseDebug 2>&1 | tee /tmp/gradle-assemble.log
 
-      - name: Summarize JUnit Test Failures
+      - name: Run Android Lint
+        id: lint
+        run: |
+          set -o pipefail
+          ./gradlew lint --continue 2>&1 | tee /tmp/gradle-lint.log
+
+      - name: Run Unit Tests
+        id: unit_tests
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          ./gradlew check -x lint --continue 2>&1 | tee /tmp/gradle-test.log
+
+      - name: Summarize Test, Lint & Build Failures
         if: failure()
         run: |
           python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET, os
+          import glob, xml.etree.ElementTree as ET, os, re
+
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          lines = ["## Test Failure Summary\n"]
+          md = ["## CI Failure Diagnostics\n"]
+          diag_lines = []
+
+          for log_name, path in [("assemble", "/tmp/gradle-assemble.log"), ("lint", "/tmp/gradle-lint.log"), ("test", "/tmp/gradle-test.log")]:
+              if os.path.exists(path):
+                  txt = open(path, encoding="utf-8", errors="replace").read().splitlines()
+                  hits = [l.strip() for l in txt if l.startswith(("> Task ", "e: ", "FAILURE:", "Execution failed", "* What went wrong")) or "FAILED" in l or "Compilation error" in l]
+                  if hits:
+                      md.append(f"### Gradle {log_name} diagnostics\n```\n" + "\n".join(hits[-40:]) + "\n```\n")
+                      for h in hits[-15:]:
+                          diag_lines.append(f"[{log_name}] {h[:180]}")
+
+          lint_errs = []
+          for p in sorted(glob.glob("**/build/reports/lint-results*.xml", recursive=True)):
+              try:
+                  root = ET.parse(p).getroot()
+                  for issue in root.findall("issue"):
+                      if issue.get("severity") in ("Error", "Fatal"):
+                          loc = issue.find("location")
+                          loc_str = f"{loc.get('file')}:{loc.get('line')}" if loc is not None else p
+                          msg = (issue.get("message") or "").splitlines()[0]
+                          lint_errs.append(f"LINT[{issue.get('id')}] {loc_str} :: {msg}")
+              except Exception:
+                  pass
+          if lint_errs:
+              md.append("### Android Lint Errors\n" + "\n".join(f"- `{e}`" for e in lint_errs[:80]) + "\n")
+              diag_lines.extend(lint_errs[:40])
+
+          test_errs = []
           for p in sorted(glob.glob("**/build/test-results/**/*.xml", recursive=True)):
               try:
                   root = ET.parse(p).getroot()
@@ -69,14 +114,22 @@ jobs:
                       for tag in ("failure", "error"):
                           el = tc.find(tag)
                           if el is not None:
-                              msg = (el.get("message") or "").splitlines()[0]
-                              lines.append(f"- `{tc.get('classname')}.{tc.get('name')}`: {msg}")
-                              print(f"::error::{tc.get('classname')}.{tc.get('name')}: {msg}")
+                              msg = (el.get("message") or el.text or "").splitlines()[0]
+                              test_errs.append(f"TEST {tc.get('classname')}.{tc.get('name')}: {msg}")
               except Exception:
                   pass
+          if test_errs:
+              md.append("### Failed Unit Tests\n" + "\n".join(f"- `{e}`" for e in test_errs[:80]) + "\n")
+              diag_lines.extend(test_errs[:40])
+
+          # Pack into <= 8 ::error:: annotations so all diagnostics stay visible without annotation-cap loss
+          for i in range(0, min(len(diag_lines), 80), 10):
+              chunk = " | ".join(diag_lines[i:i+10])
+              print(f"::error::{chunk[:3500]}")
+
           if summary_path:
               with open(summary_path, "a", encoding="utf-8") as f:
-                  f.write("\n".join(lines) + "\n")
+                  f.write("\n".join(md) + "\n")
           PY
 
       - name: Upload test and lint reports on failure
@@ -85,10 +138,10 @@ jobs:
         with:
           name: ci-test-lint-reports
           path: |
-            */build/reports/tests/
-            */build/test-results/
-            */build/reports/lint-results*.html
-            */build/reports/lint-results*.xml
+            **/build/reports/tests/
+            **/build/test-results/
+            **/build/reports/lint-results*.html
+            **/build/reports/lint-results*.xml
           if-no-files-found: ignore
 
   kotlin-abi-check:
@@ -123,14 +176,26 @@ jobs:
           ./gradlew library:updateKotlinAbi
           python3 - <<'PY'
           import subprocess, os
-          diff = subprocess.check_output(["git", "diff", "--", "library/api/"], text=True, errors="replace")
+          diff = subprocess.check_output(["git", "diff", "-U2", "--", "library/api/"], text=True, errors="replace")
           summary = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary:
               with open(summary, "a", encoding="utf-8") as f:
-                  f.write("## Library ABI Diff\n```diff\n" + diff[:40000] + "\n```\n")
-          for line in diff.splitlines()[:60]:
-              if line.startswith(("+", "-")) and not line.startswith(("+++", "---")):
-                  print(f"::warning::{line[:180]}")
+                  f.write("## Library ABI Diff\n```diff\n" + diff[:60000] + "\n```\n")
+          added, removed, hunks = [], [], []
+          cur_hunk = ""
+          for line in diff.splitlines():
+              if line.startswith("@@"):
+                  cur_hunk = line
+                  hunks.append(line)
+              elif line.startswith("+") and not line.startswith("+++"):
+                  added.append(f"{cur_hunk} {line}")
+              elif line.startswith("-") and not line.startswith("---"):
+                  removed.append(f"{cur_hunk} {line}")
+          print(f"::warning::ABI_SUMMARY added={len(added)} removed={len(removed)} hunks={len(hunks)}")
+          for i in range(0, min(len(removed), 60), 10):
+              print("::warning::ABI_REMOVED " + " | ".join(removed[i:i+10])[:3500])
+          for i in range(0, min(len(added), 40), 10):
+              print("::warning::ABI_ADDED " + " | ".join(added[i:i+10])[:3500])
           PY
 
       - name: Upload regenerated ABI files on failure
