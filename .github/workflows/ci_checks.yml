@@ -16,8 +16,83 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Kotlin ABI, Lint & Unit Tests
+  unit-tests-lint:
+    name: Kotlin Unit Tests & Android Lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          cache-read-only: false
+
+      - name: Set up Rust & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android, i686-linux-android
+
+      - name: Build Rust Native Core
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          cargo install cargo-ndk --locked
+          cd rust-core
+          cargo ndk --locked -t armeabi-v7a -t arm64-v8a -t x86 -t x86_64 -o ../app/src/main/jniLibs build --release
+          find ../app/src/main/jniLibs -name "*.so" -exec "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded {} +
+
+      - name: Run Lint & Unit Tests
+        run: ./gradlew assemblePrereleaseDebug lint check
+
+      - name: Summarize JUnit Test Failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET, os
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          lines = ["## Test Failure Summary\n"]
+          for p in sorted(glob.glob("**/build/test-results/**/*.xml", recursive=True)):
+              try:
+                  root = ET.parse(p).getroot()
+                  for tc in root.findall("testcase"):
+                      for tag in ("failure", "error"):
+                          el = tc.find(tag)
+                          if el is not None:
+                              msg = (el.get("message") or "").splitlines()[0]
+                              lines.append(f"- `{tc.get('classname')}.{tc.get('name')}`: {msg}")
+                              print(f"::error::{tc.get('classname')}.{tc.get('name')}: {msg}")
+              except Exception:
+                  pass
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload test and lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-test-lint-reports
+          path: |
+            */build/reports/tests/
+            */build/test-results/
+            */build/reports/lint-results*.html
+            */build/reports/lint-results*.xml
+          if-no-files-found: ignore
+
+  kotlin-abi-check:
+    name: Library Kotlin ABI Check
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -42,29 +117,26 @@ jobs:
       - name: Ensure library binary compatibility
         run: ./gradlew library:checkKotlinAbi
 
-      - name: Set up Rust & Android targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android, i686-linux-android
-
-      - name: Build Rust Native Core
+      - name: Capture ABI Diff on Failure
+        if: failure()
         run: |
-          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
-          cargo install cargo-ndk --locked
-          cd rust-core
-          cargo ndk --locked -t armeabi-v7a -t arm64-v8a -t x86 -t x86_64 -o ../app/src/main/jniLibs build --release
-          find ../app/src/main/jniLibs -name "*.so" -exec "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded {} +
+          ./gradlew library:updateKotlinAbi
+          python3 - <<'PY'
+          import subprocess, os
+          diff = subprocess.check_output(["git", "diff", "--", "library/api/"], text=True, errors="replace")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as f:
+                  f.write("## Library ABI Diff\n```diff\n" + diff[:40000] + "\n```\n")
+          for line in diff.splitlines()[:60]:
+              if line.startswith(("+", "-")) and not line.startswith(("+++", "---")):
+                  print(f"::warning::{line[:180]}")
+          PY
 
-      - name: Run Lint & Unit Tests
-        run: ./gradlew assemblePrereleaseDebug lint check
-
-      - name: Upload test and lint reports on failure
+      - name: Upload regenerated ABI files on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: ci-test-lint-reports
-          path: |
-            */build/reports/tests/
-            */build/reports/lint-results*.html
-            */build/reports/lint-results*.xml
+          name: updated-library-abi
+          path: library/api/
           if-no-files-found: ignore
