@@ -747,7 +747,7 @@ object UIHelper {
             rv.enableFocusDrawingOrder()
             rv.invalidate()
         }
-        horizontalContainer?.let { rv ->
+        (horizontalContainer as? RecyclerView)?.let { rv ->
             rv.enableFocusDrawingOrder()
             rv.invalidate()
         }
@@ -846,8 +846,8 @@ object UIHelper {
      * preventing scaled focus cards from clipping behind right/bottom neighbors without requiring elevation shadows.
      */
     fun RecyclerView.enableFocusDrawingOrder() {
-        if (isChildrenDrawingOrderEnabled) return
-        isChildrenDrawingOrderEnabled = true
+        if (getTag(R.id.focus_drawing_order_tag) == true) return
+        setTag(R.id.focus_drawing_order_tag, true)
         setChildDrawingOrderCallback { childCount, i ->
             var focusedIndex = -1
             for (idx in 0 until childCount) {
