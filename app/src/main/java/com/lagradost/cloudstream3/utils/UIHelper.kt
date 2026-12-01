@@ -888,6 +888,13 @@ object UIHelper {
      */
     fun View.resetTvCardHover() {
         if (!isLayout(com.lagradost.cloudstream3.ui.settings.Globals.TV)) return
+        if (this.getTag(R.id.tv_card_scale_tag) == null &&
+            this.scaleX == 1.0f &&
+            this.scaleY == 1.0f &&
+            this.translationZ == 0f
+        ) {
+            return
+        }
         this.setTag(R.id.tv_card_scale_tag, null)
         this.animate().cancel()
         this.scaleX = 1.0f

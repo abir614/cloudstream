@@ -135,6 +135,7 @@ open class HomeChildItemAdapter(
             })
     ) {
     var hasNext: Boolean = false
+    internal var boundSectionName: String? = null
     private var boundFilterVersion: Int = NsfwFilterEngine.configVersion.value
 
     override fun submitList(list: Collection<SearchResponse>?, commitCallback: Runnable?) {
@@ -177,6 +178,15 @@ open class HomeChildItemAdapter(
     protected var setWidth = 0
     protected var setHeight = 0
 
+    override fun onClearView(holder: ViewHolderState<Boolean>) {
+        val iv = when (val binding = holder.view) {
+            is HomeResultGridBinding -> binding.imageView
+            is HomeResultGridExpandedBinding -> binding.imageView
+            else -> null
+        }
+        clearImage(iv)
+    }
+
     override fun onCreateContent(parent: ViewGroup): ViewHolderState<Boolean> {
         val expanded = parent.context.isBottomLayout()
         val inflater = LayoutInflater.from(parent.context)
@@ -185,14 +195,25 @@ open class HomeChildItemAdapter(
             parent,
             false
         ) else HomeResultGridBinding.inflate(inflater, parent, false)
+        val card = when (binding) {
+            is HomeResultGridBinding -> binding.backgroundCard
+            is HomeResultGridExpandedBinding -> binding.backgroundCard
+            else -> null
+        }
+        val iv = when (binding) {
+            is HomeResultGridBinding -> binding.imageView
+            is HomeResultGridExpandedBinding -> binding.imageView
+            else -> null
+        }
+        if (isLayout(TV)) {
+            // CardView foreground already renders TV focus outline; skip redundant ImageView ripple layer
+            iv?.foreground = null
+            iv?.isDuplicateParentStateEnabled = false
+        }
         if (DeviceProfile.hasBrokenHardwareGpu() || DeviceProfile.isUltraPotato(parent.context)) {
-            val card = when (binding) {
-                is HomeResultGridBinding -> binding.backgroundCard
-                is HomeResultGridExpandedBinding -> binding.backgroundCard
-                else -> null
-            }
             card?.cardElevation = 0f
             card?.elevation = 0f
+            card?.preventCornerOverlap = false
         }
         return HomeScrollViewHolderState(binding)
     }

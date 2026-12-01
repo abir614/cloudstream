@@ -106,11 +106,11 @@ object ImageLoader {
         val dispatcher = Dispatcher().apply {
             when (tier) {
                 DeviceTier.LOW -> if (isPotato) {
-                    maxRequests = 24
-                    maxRequestsPerHost = 10
+                    maxRequests = 36
+                    maxRequestsPerHost = 16
                 } else {
-                    maxRequests = 40
-                    maxRequestsPerHost = 14
+                    maxRequests = 48
+                    maxRequestsPerHost = 18
                 }
                 DeviceTier.MID -> {
                     maxRequests = 80
@@ -174,9 +174,9 @@ object ImageLoader {
         val config = DeviceProfile.getCoilConfig(context)
         val httpClient = getImageHttpClient(context)
         val coilDispatcher = when {
-            isPotato -> Dispatchers.IO.limitedParallelism(4)
-            tier == DeviceTier.LOW -> Dispatchers.IO.limitedParallelism(6)
-            else -> Dispatchers.IO.limitedParallelism(10)
+            isPotato -> Dispatchers.IO.limitedParallelism(6)
+            tier == DeviceTier.LOW -> Dispatchers.IO.limitedParallelism(8)
+            else -> Dispatchers.IO.limitedParallelism(12)
         }
 
         return ImageLoader.Builder(context)

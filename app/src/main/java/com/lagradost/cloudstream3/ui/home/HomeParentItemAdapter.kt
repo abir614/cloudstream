@@ -136,6 +136,8 @@ open class ParentItemAdapter(
                 homeChildRecyclerview.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
                 homeChildRecyclerview.setHasFixedSize(true)
                 homeChildRecyclerview.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(ctx))
+                (homeChildRecyclerview.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.initialPrefetchItemCount =
+                    DeviceProfile.getInitialPrefetchItemCount(ctx)
                 if (DeviceProfile.isLowEnd(ctx) || isLayout(TV)) {
                     homeChildRecyclerview.itemAnimator = null
                 }
@@ -145,18 +147,26 @@ open class ParentItemAdapter(
                     nextFocusUp = resolvedUpId,
                     nextFocusDown = homeChildRecyclerview.nextFocusDownId,
                 ).apply {
+                    boundSectionName = info.name
                     isHorizontal = info.isHorizontalImages
                     hasNext = item.hasNext
                     submitList(item.list.list)
                 }
             } else {
+                val sectionChanged = currentAdapter.boundSectionName != info.name
                 currentAdapter.apply {
+                    boundSectionName = info.name
                     isHorizontal = info.isHorizontalImages
                     hasNext = item.hasNext
                     this.clickCallback = this@ParentItemAdapter.clickCallback
                     nextFocusUp = resolvedUpId
                     nextFocusDown = homeChildRecyclerview.nextFocusDownId
-                    submitList(item.list.list)
+                    if (sectionChanged) {
+                        homeChildRecyclerview.scrollToPosition(0)
+                        submitIncomparableList(item.list.list)
+                    } else {
+                        submitList(item.list.list)
+                    }
                 }
             }
 
