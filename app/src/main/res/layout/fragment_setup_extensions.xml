@@ -24,7 +24,8 @@
     <LinearLayout
         android:id="@+id/blank_repo_screen"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:layout_margin="20dp"
         android:gravity="center"
         android:orientation="vertical"
@@ -54,7 +55,8 @@
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/repo_recycler_view"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:nextFocusLeft="@id/prev_btt"
         android:nextFocusRight="@id/next_btt"
         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
@@ -66,7 +68,6 @@
         android:layout_width="match_parent"
         android:layout_height="60dp"
         android:layout_gravity="bottom"
-        android:layout_marginTop="-60dp"
         android:gravity="bottom|end"
         android:orientation="horizontal">
 

@@ -177,7 +177,7 @@ object DeviceProfile {
                     keepAliveDurationMinutes = 1L,
                     connectTimeoutSeconds = 15L,
                     readTimeoutSeconds = 25L,
-                    diskCacheMaxBytes = 15L * 1024 * 1024 // 15 MiB for ultra-potato storage
+                    diskCacheMaxBytes = 12L * 1024 * 1024 // 12 MiB for ultra-potato storage
                 )
             } else {
                 NetworkTierConfig(
@@ -187,7 +187,7 @@ object DeviceProfile {
                     keepAliveDurationMinutes = 2L,
                     connectTimeoutSeconds = 15L,
                     readTimeoutSeconds = 25L,
-                    diskCacheMaxBytes = 30L * 1024 * 1024 // 30 MiB
+                    diskCacheMaxBytes = 20L * 1024 * 1024 // 20 MiB to keep eMMC DiskLruCache cleanups fast
                 )
             }
             DeviceTier.MID -> NetworkTierConfig(
@@ -257,7 +257,7 @@ object DeviceProfile {
         return when (tier(ctx)) {
             DeviceTier.LOW -> CoilTierConfig(
                 memoryCachePercent = if (isPotato) 0.15 else 0.20, // Holds full scrollback posters cleanly in RGB_565
-                diskCacheMaxBytes = 128L * 1024 * 1024,
+                diskCacheMaxBytes = if (isPotato) 32L * 1024 * 1024 else 48L * 1024 * 1024,
                 crossfadeMs = 0, // crossfade off on LOW
                 allowHardwareBitmaps = false,
                 useRgb565 = true // RGB_565 saves 50% bitmap memory on LOW devices
@@ -854,6 +854,20 @@ object DeviceProfile {
         return legacy
     }
 
+    /**
+     * Detects kernel-spoofed RAM commonly shipped on budget 32-bit TV boxes
+     * (e.g., 32-bit `armeabi-v7a` firmware reporting `MemTotal = 8GB/16GB` when
+     * physical usable RAM is 1-2GB).
+     */
+    internal fun isSpoofedHighRam(
+        totalMb: Long,
+        has64Bit: Boolean,
+        availMb: Long,
+        memoryClassMb: Int
+    ): Boolean {
+        return !has64Bit && totalMb > 4096L && (availMb in 1L..1100L || memoryClassMb <= 256)
+    }
+
     fun isUltraPotato(ctx: Context?): Boolean {
         if (ctx == null) return false
         val totalMb = getTotalRamMb(ctx)
@@ -862,11 +876,18 @@ object DeviceProfile {
         if (totalMb <= 1024) return true
 
         val swapMb = getZramSwapMb()
-        val isLowRam = try {
-            (ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+        val am = try {
+            ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         } catch (_: Throwable) {
-            false
+            null
         }
+        val mi = ActivityManager.MemoryInfo()
+        try {
+            am?.getMemoryInfo(mi)
+        } catch (_: Throwable) {}
+        val availMb = if (mi.availMem > 0) mi.availMem / (1024 * 1024) else 512L
+        val memoryClassMb = try { am?.memoryClass ?: 256 } catch (_: Throwable) { 256 }
+        val isLowRam = try { am?.isLowRamDevice == true } catch (_: Throwable) { false }
 
         // 2. Hardware capability check: A device with capable hardware (flagship, mid-tier SoC,
         // or 64-bit multi-core CPU with >= 1.8GB RAM) is NEVER an ultra-potato, regardless of kernel age.
@@ -882,7 +903,14 @@ object DeviceProfile {
             matchesChip(pattern, socIdentifier, socTokens, isAllwinnerPlatform)
         }
 
-        if (isCapableSoC || (totalMb >= 1800 && has64Bit && cores >= 4)) {
+        val spoofedRam = isSpoofedHighRam(totalMb, has64Bit, availMb, memoryClassMb)
+
+        // Kernel-spoofed RAM on constrained 32-bit SoCs with known weak GPUs / tight free RAM / small heap
+        if (spoofedRam && !isCapableSoC && (hasBrokenHardwareGpu() || availMb < 900L || memoryClassMb <= 192 || isLowRam)) {
+            return true
+        }
+
+        if (isCapableSoC || (!spoofedRam && totalMb >= 1800 && has64Bit && cores >= 4)) {
             return false
         }
 
@@ -1030,15 +1058,20 @@ object DeviceProfile {
 
             val totalMb = getTotalRamMb(ctx)
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            try { am?.getMemoryInfo(mi) } catch (_: Throwable) {}
+            val availMb = if (mi.availMem > 0) mi.availMem / (1024 * 1024) else 512L
+            val memoryClassMb = try { am?.memoryClass ?: 256 } catch (_: Throwable) { 256 }
             val isLowRam = am?.isLowRamDevice ?: false
             val has64Bit = try { Build.SUPPORTED_64_BIT_ABIS?.isNotEmpty() ?: true } catch (_: Throwable) { true }
             val cores = Runtime.getRuntime().availableProcessors()
             val isBrokenGpu = hasBrokenHardwareGpu()
+            val spoofedRam = isSpoofedHighRam(totalMb, has64Bit, availMb, memoryClassMb)
 
             val isPotato = isUltraPotato(ctx)
 
-            // 1. Weak / Low-memory / Potato hardware check:
-            if (isLowChip || isBrokenGpu || isLowRam || totalMb <= 2048 || (!has64Bit && totalMb <= 3072) || cores < 4 || isPotato) {
+            // 1. Weak / Low-memory / Potato / Spoofed-RAM hardware check:
+            if (isLowChip || isBrokenGpu || isLowRam || totalMb <= 2048 || (!has64Bit && (totalMb <= 3072 || spoofedRam)) || cores < 4 || isPotato) {
                 return DeviceTier.LOW
             }
 

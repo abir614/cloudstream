@@ -404,6 +404,29 @@ class NsfwFilterEngineTest {
             override var supportedTypes = setOf(TvType.Anime)
         }
         assertFalse(NsfwFilterEngine.isNsfwProvider(cleanAnimeApi))
+
+        // Scunthorpe domain false-positive regression tests: "ero" inside "aoneroom.com"
+        // and "ntr" inside "central" must NEVER hide clean providers when NSFW is off.
+        val movieBoxApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var name = "MovieBox"
+            override var mainUrl = "https://api3.aoneroom.com"
+            override var supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+        }
+        assertFalse("MovieBox (aoneroom.com) must not trigger isNsfwProvider", NsfwFilterEngine.isNsfwProvider(movieBoxApi))
+
+        val centralMoviesApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var name = "CentralMovies"
+            override var mainUrl = "https://streamcentral.org"
+            override var supportedTypes = setOf(TvType.Movie)
+        }
+        assertFalse("CentralMovies must not trigger isNsfwProvider", NsfwFilterEngine.isNsfwProvider(centralMoviesApi))
+
+        val explicitEroApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var name = "EroCool"
+            override var mainUrl = "https://erocool.com"
+            override var supportedTypes = setOf(TvType.Anime)
+        }
+        assertTrue("EroCool must still trigger isNsfwProvider", NsfwFilterEngine.isNsfwProvider(explicitEroApi))
     }
 
     @Test

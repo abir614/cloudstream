@@ -268,11 +268,18 @@ object RepositoryManager {
                     val result = mutableListOf<RepositoryData>()
                     result.addAll(repo.repositories.filter { isSafeRepositoryUrl(it.url) })
                     if (repo.subRepositories.isNotEmpty()) {
+                        // Warm Jackson deserializer metadata once before bounded parallel fetch to prevent DeserializerCache lock contention
+                        try {
+                            com.lagradost.cloudstream3.mapper.readerFor(Repository::class.java)
+                            com.lagradost.cloudstream3.mapper.readerFor(Array<SitePlugin>::class.java)
+                        } catch (_: Throwable) {}
+                        val subSem = Semaphore(6)
                         val subRepos = repo.subRepositories.amap { subUrl ->
-                            if (isSafeRepositoryUrl(subUrl)) {
+                            if (!isSafeRepositoryUrl(subUrl)) return@amap null
+                            subSem.withPermit {
                                 val sub = parseRepository(subUrl)
                                 if (sub != null) RepositoryData(sub.iconUrl, sub.name, subUrl) else null
-                            } else null
+                            }
                         }.filterNotNull()
                         result.addAll(subRepos)
                     }

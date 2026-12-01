@@ -190,7 +190,17 @@ class NetworkCompressionInterceptor : Interceptor {
         val decompressedSource: BufferedSource = when {
             contentEncoding.equals("gzip", ignoreCase = true) -> {
                 try {
-                    GzipSource(body.source()).buffer()
+                    val gzipSource = GzipSource(body.source())
+                    val safeGzipSource = object : Source by gzipSource {
+                        override fun close() {
+                            try {
+                                gzipSource.close()
+                            } finally {
+                                body.close()
+                            }
+                        }
+                    }
+                    safeGzipSource.buffer()
                 } catch (_: Throwable) {
                     return response
                 }
@@ -214,7 +224,11 @@ class NetworkCompressionInterceptor : Interceptor {
                             try {
                                 inflaterSource.close()
                             } finally {
-                                inflater.end()
+                                try {
+                                    inflater.end()
+                                } finally {
+                                    body.close()
+                                }
                             }
                         }
                     }
@@ -235,6 +249,13 @@ class NetworkCompressionInterceptor : Interceptor {
             override fun contentType(): MediaType? = body.contentType()
             override fun contentLength(): Long = -1L
             override fun source(): BufferedSource = decompressedSource
+            override fun close() {
+                try {
+                    super.close()
+                } finally {
+                    body.close()
+                }
+            }
         }
 
         return response.newBuilder()

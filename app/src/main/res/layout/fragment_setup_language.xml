@@ -28,9 +28,8 @@
     <ListView
         android:id="@+id/listview1"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_rowWeight="1"
-        android:layout_marginBottom="60dp"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:nextFocusLeft="@id/skip_btt"
         android:nextFocusRight="@id/next_btt"
         android:paddingTop="10dp"
@@ -42,7 +41,6 @@
         android:layout_width="match_parent"
         android:layout_height="60dp"
         android:layout_gravity="bottom"
-        android:layout_marginTop="-60dp"
         android:gravity="bottom|end"
         android:orientation="horizontal">
 

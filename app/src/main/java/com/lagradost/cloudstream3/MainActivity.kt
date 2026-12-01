@@ -1184,9 +1184,12 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         updateLocale()
         super.onCreate(savedInstanceState)
         try {
-            if (isCastApiAvailable()) {
-                CastContext.getSharedInstance(this) { it.run() }
-                    .addOnSuccessListener { mSessionManager = it.sessionManager }
+            com.lagradost.cloudstream3.utils.AppContextUtils.run {
+                initCastAvailabilityAsync()
+                if (isCastApiAvailable()) {
+                    CastContext.getSharedInstance(this@MainActivity) { it.run() }
+                        .addOnSuccessListener { mSessionManager = it.sessionManager }
+                }
             }
         } catch (t: Throwable) {
             logError(t)

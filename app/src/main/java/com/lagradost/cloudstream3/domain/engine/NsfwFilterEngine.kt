@@ -889,14 +889,34 @@ object NsfwFilterEngine {
      * Checks if a provider API is declared or classified as an adult/NSFW provider.
      * Evaluates provider supported types, provider name, and primary domain.
      */
+    private val EXPLICIT_ADULT_DOMAIN_SUBSTRINGS = listOf(
+        "porn", "hentai", "hanime", "nsfw", "ecchi", "erotica", "erocool", "eroanime", "eromanga",
+        "missav", "supjav", "javhd", "javdoe", "javmost", "javlibrary", "javfinder", "javstream",
+        "xvideos", "xnxx", "spankbang", "eporner", "onlyfans", "fansly", "nhentai", "tsumino",
+        "fakku", "rule34", "doujin", "manhwa18", "18comic", "pururin", "luscious", "toonily",
+        "manga18fx", "shoikaku"
+    )
+
+    /**
+     * Checks if a provider API is declared or classified as an adult/NSFW provider.
+     * Evaluates provider supported types, provider name, and primary domain using token
+     * boundaries plus explicit adult brand substrings (avoiding false positives on benign
+     * substrings such as "ero" inside "aoneroom.com" or "ntr" inside "central").
+     */
     fun isNsfwProvider(api: MainAPI): Boolean {
-        if (api.supportedTypes.contains(TvType.NSFW) || api.supportedTypes == setOf(TvType.NSFW)) return true
+        if (api.supportedTypes.contains(TvType.NSFW)) return true
         if (isNsfwText(api.name, api.mainUrl, null, NsfwFilterLevel.LOW)) return true
-        val lowerName = api.name.lowercase()
-        val lowerUrl = api.mainUrl.lowercase()
-        if (HARDCORE_KEYWORDS.any { lowerName.contains(it) || lowerUrl.contains(it) }) return true
-        if (SUGGESTIVE_KEYWORDS.any { lowerName.contains(it) || lowerUrl.contains(it) }) return true
-        return false
+
+        val nameSpaced = api.name.replace(CAMEL_CASE_REGEX, "$1 $2").lowercase()
+        val urlLower = api.mainUrl.lowercase()
+        val combinedTokens = (nameSpaced.split(DELIM_REGEX) + urlLower.split(DELIM_REGEX))
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        if (combinedTokens.any { HARDCORE_KEYWORDS.contains(it) || SUGGESTIVE_KEYWORDS.contains(it) }) {
+            return true
+        }
+        return EXPLICIT_ADULT_DOMAIN_SUBSTRINGS.any { nameSpaced.contains(it) || urlLower.contains(it) }
     }
 
     fun isNsfwProvider(repo: APIRepository): Boolean {

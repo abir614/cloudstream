@@ -639,9 +639,57 @@ object AppContextUtils {
 
     @Volatile
     private var cachedCastAvailable: Boolean? = null
+    @Volatile
+    private var castInitStarted: Boolean = false
+    private val castExecutor by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "cs-cast-init").apply { isDaemon = true }
+        }
+    }
+
+    /**
+     * Initializes Google Cast asynchronously off the main thread so cold startup never
+     * stalls on Play Services / DynamiteModule IPC on AOSP or stub-GMS TV boxes.
+     */
+    fun Context.initCastAvailabilityAsync(onReady: ((com.google.android.gms.cast.framework.CastSession?) -> Unit)? = null) {
+        val appCtx = applicationContext ?: this
+        if (cachedCastAvailable == false) return
+        if (!castInitStarted) {
+            castInitStarted = true
+            castExecutor.execute {
+                val hasGms = try {
+                    GoogleApiAvailability.getInstance()
+                        .isGooglePlayServicesAvailable(appCtx) == ConnectionResult.SUCCESS
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!hasGms) {
+                    cachedCastAvailable = false
+                    return@execute
+                }
+                try {
+                    CastContext.getSharedInstance(appCtx, castExecutor)
+                        .addOnSuccessListener(castExecutor) { ctx ->
+                            cachedCastAvailable = true
+                            onReady?.invoke(ctx.sessionManager.currentCastSession)
+                        }
+                        .addOnFailureListener(castExecutor) {
+                            cachedCastAvailable = false
+                        }
+                } catch (_: Throwable) {
+                    cachedCastAvailable = false
+                }
+            }
+        }
+    }
 
     fun Context.isCastApiAvailable(): Boolean {
         cachedCastAvailable?.let { return it }
+        // Never block the UI thread on CastContext IPC during cold startup; trigger async probe instead.
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            initCastAvailabilityAsync()
+            return false
+        }
         val appCtx = applicationContext ?: this
         val hasGms = try {
             GoogleApiAvailability.getInstance()
@@ -655,8 +703,8 @@ object AppContextUtils {
         }
 
         val available = try {
-            val task = CastContext.getSharedInstance(appCtx) { it.run() }
-            task.result != null
+            val task = CastContext.getSharedInstance(appCtx, castExecutor)
+            com.google.android.gms.tasks.Tasks.await(task, 2, java.util.concurrent.TimeUnit.SECONDS) != null
         } catch (_: Throwable) {
             false
         }

@@ -278,4 +278,17 @@ class DeviceProfileTest {
         assertTrue((DeviceProfile.KNOWN_LOW_CHIPS.toSet() intersect DeviceProfile.KNOWN_FLAGSHIP_CHIPS.toSet()).isEmpty())
         assertTrue((DeviceProfile.KNOWN_LOW_CHIPS.toSet() intersect DeviceProfile.KNOWN_MID_CHIPS.toSet()).isEmpty())
     }
+
+    @Test
+    fun `test kernel-spoofed high RAM detection catches 32-bit spoofed TV boxes without touching 64-bit phones`() {
+        // TX20 Pro / budget H313 box: 32-bit ABI, kernel spoofs MemTotal=16GB, real avail=430MB, heapLimit=192MB
+        assertTrue(DeviceProfile.isSpoofedHighRam(totalMb = 16384L, has64Bit = false, availMb = 430L, memoryClassMb = 192))
+        // 32-bit TV stick spoofing 8GB RAM with 256MB VM class
+        assertTrue(DeviceProfile.isSpoofedHighRam(totalMb = 8192L, has64Bit = false, availMb = 1400L, memoryClassMb = 256))
+        // Real 64-bit 8GB / 16GB Android flagship (even under memory pressure) is never flagged as spoofed
+        assertFalse(DeviceProfile.isSpoofedHighRam(totalMb = 8192L, has64Bit = true, availMb = 900L, memoryClassMb = 256))
+        assertFalse(DeviceProfile.isSpoofedHighRam(totalMb = 16384L, has64Bit = true, availMb = 4000L, memoryClassMb = 512))
+        // Genuine 32-bit 2GB device (under 4096MB) is not spoofed
+        assertFalse(DeviceProfile.isSpoofedHighRam(totalMb = 2048L, has64Bit = false, availMb = 512L, memoryClassMb = 192))
+    }
 }

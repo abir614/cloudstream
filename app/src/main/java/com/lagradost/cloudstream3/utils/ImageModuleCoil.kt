@@ -342,7 +342,14 @@ object ImageLoader {
             this.memoryCacheKey(imageKey)
             this.precision(Precision.INEXACT)
             val lp = this@loadImageInternal.layoutParams
-            if (this@loadImageInternal.width <= 0 && (lp == null || lp.width <= 0)) {
+            if (this@loadImageInternal.id == R.id.home_scroll_preview) {
+                val dm = context.resources.displayMetrics
+                if (tier == DeviceTier.LOW || isPotato) {
+                    this.size(dm.widthPixels.coerceIn(480, 720), 360)
+                } else {
+                    this.size(dm.widthPixels.coerceIn(720, 1280), 640)
+                }
+            } else if (this@loadImageInternal.width <= 0 && (lp == null || lp.width <= 0)) {
                 val baseW = com.lagradost.cloudstream3.ui.home.HomeChildItemAdapter.minPosterSize.coerceAtLeast(114)
                 val baseH = com.lagradost.cloudstream3.ui.home.HomeChildItemAdapter.maxPosterSize.coerceAtLeast(180)
                 if (tier == DeviceTier.LOW || isPotato) {

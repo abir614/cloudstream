@@ -583,6 +583,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                     // Hide suggestions when showing history or showing search results
                     searchSuggestionsRecycler.isVisible = !showHistory && isSearchSuggestionsEnabled
                 }
+                updateSearchFocusRouting()
 
                 return true
             }
@@ -807,15 +808,13 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
 
             // On non-phone layouts, redirect focus and handle back button
             if (!isLayout(PHONE)) {
+                updateSearchFocusRouting()
                 if (hasSuggestions) {
-                    binding.tvtypesChipsScroll.tvtypesChips.root.nextFocusDownId = R.id.search_suggestions_recycler
                     // Attach back button callback to clear suggestions
                     activity?.attachBackPressedCallback("SearchFragment") {
                         searchViewModel.clearSuggestions()
                     }
                 } else {
-                    // Reset to default focus target (history)
-                    binding.tvtypesChipsScroll.tvtypesChips.root.nextFocusDownId = R.id.search_history_recycler
                     // Detach back button callback when no suggestions
                     activity?.detachBackPressedCallback("SearchFragment")
                 }
@@ -823,5 +822,40 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         }
 
         searchViewModel.updateHistory()
+        updateSearchFocusRouting()
+    }
+
+    /**
+     * Keeps TV D-pad `nextFocusDown` synchronized with whichever result, suggestion, or
+     * history container is currently visible so focus never drops into the side nav rail.
+     */
+    private fun updateSearchFocusRouting() {
+        val b = binding ?: return
+        if (isLayout(PHONE)) return
+        val contentTargetId = when {
+            b.searchSuggestionsRecycler.isVisible -> R.id.search_suggestions_recycler
+            b.searchAutofitResults.isVisible -> R.id.search_autofit_results
+            b.searchMasterRecycler.isVisible -> R.id.search_master_recycler
+            b.searchHistoryRecycler.isVisible -> R.id.search_history_recycler
+            else -> android.view.View.NO_ID
+        }
+        val chipGroup = b.tvtypesChipsScroll.tvtypesChips.homeSelectGroup
+        var firstVisibleChipId = android.view.View.NO_ID
+        for (i in 0 until chipGroup.childCount) {
+            val child = chipGroup.getChildAt(i)
+            child.nextFocusDownId = contentTargetId
+            if (firstVisibleChipId == android.view.View.NO_ID && child.isVisible && child.isFocusable) {
+                firstVisibleChipId = child.id
+            }
+        }
+        b.tvtypesChipsScroll.tvtypesChips.root.nextFocusDownId = contentTargetId
+        val searchDownTarget = if (b.tvtypesChipsScroll.root.isVisible && firstVisibleChipId != android.view.View.NO_ID) {
+            firstVisibleChipId
+        } else {
+            contentTargetId
+        }
+        b.mainSearch.nextFocusDownId = searchDownTarget
+        b.mainSearch.findViewById<android.view.View>(androidx.appcompat.R.id.search_src_text)?.nextFocusDownId = searchDownTarget
+        b.searchFilter.nextFocusDownId = searchDownTarget
     }
 }
