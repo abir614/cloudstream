@@ -462,6 +462,12 @@ class HomeParentItemAdapterPreview(
                     }
                 }
             }
+            if (com.lagradost.cloudstream3.utils.DeviceProfile.hasBrokenHardwareGpu() ||
+                com.lagradost.cloudstream3.utils.DeviceProfile.isUltraPotato(itemView.context)
+            ) {
+                itemView.findViewById<android.widget.HorizontalScrollView>(R.id.horizontal_scroll_chips)?.isHorizontalFadingEdgeEnabled = false
+                itemView.findViewById<TextView>(R.id.home_preview_text)?.setShadowLayer(0f, 0f, 0f, 0)
+            }
             previewViewpager.setPageTransformer(HomeScrollTransformer())
             previewViewpager.offscreenPageLimit = 1
 

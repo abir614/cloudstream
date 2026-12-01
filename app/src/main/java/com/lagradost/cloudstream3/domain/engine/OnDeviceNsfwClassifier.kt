@@ -192,40 +192,40 @@ object OnDeviceNsfwClassifier {
         val useXnnpack = caps.useXnnpack
 
         val resolved = when {
-            // Tier 1: Severe resource starvation (critical low memory < 180MB, tight heap < 20MB, or <= 2 cores)
-            // Keep concurrency=1, XNNPACK off (avoids extra workspace RAM), and gentle 30ms pacing.
-            isLowMem || availMb < 180L || freeHeapMb < 20L || cores <= 2 -> {
+            // Tier 1: Severe resource starvation (critical low memory < 130MB, tight heap < 14MB, or <= 2 cores)
+            // Keep concurrency=1, XNNPACK off (avoids extra workspace RAM), and gentle 25ms pacing.
+            isLowMem || availMb < 130L || freeHeapMb < 14L || cores <= 2 -> {
                 NsfwExecutionConfig(
                     preloaderConcurrency = 1,
                     maxSessions = 1,
                     interpreterThreads = 1,
                     useXnnpack = false,
-                    coroutineDelayMs = 30L,
-                    cpuPacingSleepMs = 30L
+                    coroutineDelayMs = 25L,
+                    cpuPacingSleepMs = 25L
                 )
             }
-            // Tier 2: Low-end / potato with healthy resource headroom (>= 250MB free RAM, >= 4 cores, >= 24MB heap)
+            // Tier 2: Low-end / potato with normal headroom (>= 140MB free RAM, >= 4 cores, >= 16MB heap)
             // Use 1 session with 2 threads + ARM NEON XNNPACK on 2 cores (leaving 2 cores free for UI/RenderThread)
-            // plus a gentle 4ms cooperative yield between frames so scrolling stays fluid.
-            isLowEnd && availMb >= 250L && cores >= 4 && freeHeapMb >= 24L -> {
+            // plus a lightweight 2ms cooperative yield between tasks so scrolling stays fluid.
+            isLowEnd && availMb >= 140L && cores >= 4 && freeHeapMb >= 16L -> {
                 NsfwExecutionConfig(
                     preloaderConcurrency = 3,
                     maxSessions = 1,
                     interpreterThreads = 2,
                     useXnnpack = useXnnpack,
-                    coroutineDelayMs = 4L,
-                    cpuPacingSleepMs = 4L
+                    coroutineDelayMs = 2L,
+                    cpuPacingSleepMs = 2L
                 )
             }
-            // Tier 3: Standard low-end (e.g. 180MB - 349MB free RAM)
+            // Tier 3: Standard constrained low-end (e.g. 3 cores or tight heap/RAM headroom)
             isLowEnd -> {
                 NsfwExecutionConfig(
                     preloaderConcurrency = 1,
                     maxSessions = 1,
                     interpreterThreads = 1,
                     useXnnpack = false, // Disable XNNPACK at this memory level to avoid XNNPACK workspace allocation
-                    coroutineDelayMs = 30L,
-                    cpuPacingSleepMs = 30L
+                    coroutineDelayMs = 25L,
+                    cpuPacingSleepMs = 25L
                 )
             }
             // Tier 4: High-end device

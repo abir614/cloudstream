@@ -675,6 +675,8 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             homeMasterRecycler.enableFocusDrawingOrder()
             context?.let { ctx ->
                 homeMasterRecycler.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(ctx))
+                (homeMasterRecycler.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.initialPrefetchItemCount =
+                    if (DeviceProfile.isLowEnd(ctx) || DeviceProfile.isUltraPotato(ctx)) 2 else 3
                 if (DeviceProfile.isLowEnd(ctx) || DeviceProfile.isUltraPotato(ctx)) {
                     homeMasterRecycler.itemAnimator = null
                 }
@@ -860,7 +862,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
 
                     homeFilteringProgressBar.isVisible = true
                     homeFilteringProgressBar.max = progress.total.coerceAtLeast(1)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !isPotato) {
                         homeFilteringProgressBar.setProgress(progress.current, true)
                     } else {
                         homeFilteringProgressBar.progress = progress.current
@@ -919,7 +921,10 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                             homeMasterRecycler.post {
                                 if (this@HomeFragment.binding == null) return@post
                                 (homeMasterRecycler.adapter as? ParentItemAdapter)?.syncFilterVersion()
-                                if (homeLoading.isVisible) {
+                                val skipFade = context?.let {
+                                    DeviceProfile.isLowEnd(it) || DeviceProfile.hasBrokenHardwareGpu()
+                                } ?: false
+                                if (homeLoading.isVisible && !skipFade) {
                                     homeLoading.animate().cancel()
                                     homeMasterRecycler.animate().cancel()
                                     homeMasterRecycler.alpha = 0f

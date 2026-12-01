@@ -260,30 +260,44 @@ object DeviceProfile {
         }
     }
 
+    private val lowPotatoCoilConfig = CoilTierConfig(
+        memoryCachePercent = 0.15,
+        diskCacheMaxBytes = 32L * 1024 * 1024,
+        crossfadeMs = 0,
+        allowHardwareBitmaps = false,
+        useRgb565 = true
+    )
+
+    private val lowCoilConfig = CoilTierConfig(
+        memoryCachePercent = 0.20,
+        diskCacheMaxBytes = 48L * 1024 * 1024,
+        crossfadeMs = 0,
+        allowHardwareBitmaps = false,
+        useRgb565 = true
+    )
+
+    private val midCoilConfig = CoilTierConfig(
+        memoryCachePercent = 0.25,
+        diskCacheMaxBytes = 512L * 1024 * 1024,
+        crossfadeMs = 150,
+        allowHardwareBitmaps = true,
+        useRgb565 = false
+    )
+
+    private val highCoilConfig = CoilTierConfig(
+        memoryCachePercent = 0.30,
+        diskCacheMaxBytes = 1024L * 1024 * 1024,
+        crossfadeMs = 150,
+        allowHardwareBitmaps = true,
+        useRgb565 = false
+    )
+
     fun getCoilConfig(ctx: Context): CoilTierConfig {
         val isPotato = isUltraPotato(ctx)
         return when (tier(ctx)) {
-            DeviceTier.LOW -> CoilTierConfig(
-                memoryCachePercent = if (isPotato) 0.15 else 0.20, // Holds full scrollback posters cleanly in RGB_565
-                diskCacheMaxBytes = if (isPotato) 32L * 1024 * 1024 else 48L * 1024 * 1024,
-                crossfadeMs = 0, // crossfade off on LOW
-                allowHardwareBitmaps = false,
-                useRgb565 = true // RGB_565 saves 50% bitmap memory on LOW devices
-            )
-            DeviceTier.MID -> CoilTierConfig(
-                memoryCachePercent = 0.25, // ~25% of app memory
-                diskCacheMaxBytes = 512L * 1024 * 1024,
-                crossfadeMs = 150,
-                allowHardwareBitmaps = true,
-                useRgb565 = false
-            )
-            DeviceTier.HIGH -> CoilTierConfig(
-                memoryCachePercent = 0.30, // ~30% of app memory
-                diskCacheMaxBytes = 1024L * 1024 * 1024,
-                crossfadeMs = 150,
-                allowHardwareBitmaps = true,
-                useRgb565 = false
-            )
+            DeviceTier.LOW -> if (isPotato) lowPotatoCoilConfig else lowCoilConfig
+            DeviceTier.MID -> midCoilConfig
+            DeviceTier.HIGH -> highCoilConfig
         }
     }
 
@@ -988,7 +1002,6 @@ object DeviceProfile {
     fun getInitialPrefetchItemCount(ctx: Context?): Int {
         if (ctx == null) return 4
         return when {
-            isUltraPotato(ctx) -> 2
             tier(ctx) == DeviceTier.HIGH -> 6
             else -> 4
         }

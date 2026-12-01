@@ -61,6 +61,8 @@ object SearchResultBuilder {
     @Volatile var cachedShowHd: Boolean = false; private set
     @Volatile var cachedShowRatingView: Boolean = false; private set
     @Volatile private var isCacheInitialized: Boolean = false
+    private var lastDubColorInt: Int = 0
+    private var cachedDubColorStateList: ColorStateList? = null
 
     fun updateCache(context: Context?) {
         if (context == null) return
@@ -218,7 +220,7 @@ object SearchResultBuilder {
         itemView.isFocusableInTouchMode = true
         bg.isVisible = true
         cardText?.isVisible = showTitle
-        shadow?.isVisible = true
+        shadow?.isVisible = showTitle
         val lp = itemView.layoutParams
         if (lp != null && (lp.width == 0 || lp.height == 0)) {
             lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -226,8 +228,9 @@ object SearchResultBuilder {
             itemView.layoutParams = lp
         }
         cardView.setTag(R.id.parent_view_tag, java.lang.ref.WeakReference(itemView))
-        cardText?.text = card.name
-        cardText?.isVisible = showTitle
+        if (showTitle) {
+            cardText?.text = card.name
+        }
         cardView.isVisible = true
 
         val shouldCensor = isAdultAllowed && shouldCensorPosters(context) && isCardNsfw
@@ -426,8 +429,20 @@ object SearchResultBuilder {
                 rating?.setBackgroundResource(R.drawable.bg_color_bottom)
             }
         }
-        textIsDub?.apply {
-            backgroundTintList = ColorStateList.valueOf(context.colorFromAttribute(R.attr.textColor))
+        if (dubVis) {
+            textIsDub?.apply {
+                val color = context.colorFromAttribute(R.attr.textColor)
+                val cached = cachedDubColorStateList
+                val tintList = if (cached != null && lastDubColorInt == color) {
+                    cached
+                } else {
+                    ColorStateList.valueOf(color).also {
+                        lastDubColorInt = color
+                        cachedDubColorStateList = it
+                    }
+                }
+                backgroundTintList = tintList
+            }
         }
     }
 }
