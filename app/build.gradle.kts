@@ -222,6 +222,14 @@ android {
             "ANILIST_KEY",
             "\"" + (System.getenv("ANILIST_KEY") ?: localProperties["anilist.key"]) + "\""
         )
+        val ed25519PubKey = (System.getenv("ED25519_PUBLIC_KEY")
+            ?: localProperties["ed25519.publicKey"]?.toString()
+            ?: "").trim().filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        buildConfigField(
+            "String",
+            "ED25519_PUBLIC_KEY",
+            "\"$ed25519PubKey\""
+        )
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

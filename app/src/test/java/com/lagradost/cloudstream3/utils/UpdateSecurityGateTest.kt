@@ -58,4 +58,25 @@ class UpdateSecurityGateTest {
         )
         assertTrue(expiredToken.isExpired())
     }
+
+    @Test
+    fun `test Ed25519 manifest signature rejects empty or compromised RFC8032 key`() {
+        val fakeSig = "a".repeat(128)
+        val testVectorKey = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        val validShapeKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+        org.junit.Assert.assertFalse(UpdateSecurityGate.isManifestSignatureRequired(""))
+        org.junit.Assert.assertFalse(UpdateSecurityGate.isManifestSignatureRequired(testVectorKey))
+        org.junit.Assert.assertTrue(UpdateSecurityGate.isManifestSignatureRequired(validShapeKey))
+
+        org.junit.Assert.assertFalse(
+            UpdateSecurityGate.verifyUpdateManifestSignature("SHA256SUMS", fakeSig, "")
+        )
+        org.junit.Assert.assertFalse(
+            UpdateSecurityGate.verifyUpdateManifestSignature("SHA256SUMS", fakeSig, testVectorKey)
+        )
+        org.junit.Assert.assertFalse(
+            UpdateSecurityGate.verifyUpdateManifestSignature("SHA256SUMS", "short", validShapeKey)
+        )
+    }
 }

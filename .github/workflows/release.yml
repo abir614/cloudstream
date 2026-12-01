@@ -115,6 +115,29 @@ jobs:
           echo "${BODY}" >> "$GITHUB_OUTPUT"
           echo "${DELIMITER}" >> "$GITHUB_OUTPUT"
 
+      - name: Derive Ed25519 Public Key
+        env:
+          ED25519_PRIVATE_KEY: ${{ secrets.ED25519_PRIVATE_KEY }}
+          ED25519_PUBLIC_KEY_OVERRIDE: ${{ secrets.ED25519_PUBLIC_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+          priv_hex = (os.environ.get("ED25519_PRIVATE_KEY") or "").strip()
+          pub_hex = (os.environ.get("ED25519_PUBLIC_KEY_OVERRIDE") or "").strip()
+          if priv_hex:
+              from cryptography.hazmat.primitives.asymmetric import ed25519
+              from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+              priv = ed25519.Ed25519PrivateKey.from_private_bytes(bytes.fromhex(priv_hex))
+              pub_hex = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+          if pub_hex:
+              env_file = os.environ["GITHUB_ENV"]
+              with open(env_file, "a", encoding="utf-8") as f:
+                  f.write(f"ED25519_PUBLIC_KEY={pub_hex}\n")
+              print("Embedded Ed25519 public key into BuildConfig.")
+          else:
+              print("ED25519_PRIVATE_KEY not configured; Ed25519 manifest signature requirement disabled.")
+          PY
+
       - name: Run Gradle (Assemble Stable Release)
         run: ./gradlew assembleStableRelease androidSourcesJar makeJar
         env:
@@ -137,6 +160,7 @@ jobs:
       - name: Tag Release Files with Version Tag
         env:
           RELEASE_TARGET_SHA: ${{ steps.release_meta.outputs.target_sha }}
+          ED25519_PRIVATE_KEY: ${{ secrets.ED25519_PRIVATE_KEY }}
         run: |
           TAG="${{ steps.release_meta.outputs.tag }}"
           cd app/build/outputs/apk/stable/release/
@@ -150,6 +174,7 @@ jobs:
             fi
           done
           sha256sum *.apk > SHA256SUMS
+          python3 -c "import os; priv_hex = (os.environ.get('ED25519_PRIVATE_KEY') or '').strip(); import sys; sys.exit(0) if not priv_hex else None; from cryptography.hazmat.primitives.asymmetric import ed25519; key = ed25519.Ed25519PrivateKey.from_private_bytes(bytes.fromhex(priv_hex)); data = open('SHA256SUMS', 'rb').read(); open('SHA256SUMS.sig', 'w').write(key.sign(data).hex()); print('Successfully generated SHA256SUMS.sig manifest signature')"
           python3 -c "
             import glob, json, os, datetime
             tag = '${TAG}'
@@ -184,25 +209,6 @@ jobs:
                 json.dump(manifest, f, indent=2)
             print('Successfully generated rate-limit-free release.json manifest with', len(assets), 'assets')
           "
-          if [ -n "${{ secrets.ED25519_PRIVATE_KEY }}" ]; then
-            python3 -c "
-              import os
-              try:
-                  from cryptography.hazmat.primitives.asymmetric import ed25519
-                  priv_hex = '${{ secrets.ED25519_PRIVATE_KEY }}'.strip()
-                  if priv_hex:
-                      priv_bytes = bytes.fromhex(priv_hex)
-                      key = ed25519.Ed25519PrivateKey.from_private_bytes(priv_bytes)
-                      with open('SHA256SUMS', 'rb') as f:
-                          data = f.read()
-                      sig = key.sign(data)
-                      with open('SHA256SUMS.sig', 'w') as f:
-                          f.write(sig.hex())
-                      print('Successfully generated SHA256SUMS.sig manifest signature')
-              except Exception as e:
-                  print('Ed25519 signing skipped or failed:', e)
-            " || true
-          fi
           cd "$GITHUB_WORKSPACE"
           if [ -f "app/build/classes.jar" ]; then
             mkdir -p app/build/libs

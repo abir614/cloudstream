@@ -407,16 +407,35 @@ object UpdateSecurityGate {
     }
 
     const val PERMANENT_REPO_CERT_SHA256 = "33e6c058af2421f5935579805b426f7f2bff7294467cec0815d0eeda8b5ede7b"
-    const val OFFICIAL_RELEASE_ED25519_PUBLIC_KEY = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    private const val COMPROMISED_RFC8032_TEST_PUBLIC_KEY =
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    val OFFICIAL_RELEASE_ED25519_PUBLIC_KEY: String
+        get() = BuildConfig.ED25519_PUBLIC_KEY.trim()
     private const val PERMANENT_REPO_NAME = "abir614/cloudstream"
     private const val PERMANENT_REPO_ROOT_COMMIT = "e30755daebff90a5fb04642b411e10c600f8ca5a"
     private const val PERMANENT_REPO_SALT = "Z+_IMMUTABLE_CORE_ANCHOR_ABIR614"
 
-    fun verifyUpdateManifestSignature(manifestContent: String, signatureHex: String): Boolean {
+    fun isManifestSignatureRequired(publicKeyHex: String = OFFICIAL_RELEASE_ED25519_PUBLIC_KEY): Boolean {
+        val clean = publicKeyHex.trim()
+        return clean.length == 64 &&
+            !clean.equals(COMPROMISED_RFC8032_TEST_PUBLIC_KEY, ignoreCase = true) &&
+            clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    }
+
+    fun verifyUpdateManifestSignature(
+        manifestContent: String,
+        signatureHex: String,
+        publicKeyHex: String = OFFICIAL_RELEASE_ED25519_PUBLIC_KEY
+    ): Boolean {
+        val cleanKey = publicKeyHex.trim()
+        val cleanSig = signatureHex.trim()
+        if (!isManifestSignatureRequired(cleanKey) || cleanSig.length != 128) {
+            return false
+        }
         return NativeCoreBridge.verifyEd25519(
             manifestContent,
-            signatureHex,
-            OFFICIAL_RELEASE_ED25519_PUBLIC_KEY
+            cleanSig,
+            cleanKey
         )
     }
 

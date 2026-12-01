@@ -191,6 +191,7 @@ object GithubReleases : GithubRepository {
         val sumsAsset = latestRelease.assets.firstOrNull {
             it.name.equals("SHA256SUMS", ignoreCase = true) || it.name.equals("SHA256SUMS.txt", ignoreCase = true)
         }
+        var signatureRejected = false
         val digest = sumsAsset?.let { asset ->
             try {
                 val sumsResp = github.get(asset.browserDownloadUrl)
@@ -211,10 +212,11 @@ object GithubReleases : GithubRepository {
                         }
                         com.lagradost.cloudstream3.utils.UpdateSecurityGate.verifyUpdateManifestSignature(sumsText, sigText)
                     } else {
-                        true
+                        !com.lagradost.cloudstream3.utils.UpdateSecurityGate.isManifestSignatureRequired()
                     }
                     if (!sigValid) {
-                        android.util.Log.e("GithubReleases", "Ed25519 signature verification failed for SHA256SUMS manifest!")
+                        android.util.Log.e("GithubReleases", "Ed25519 signature missing or invalid for SHA256SUMS manifest!")
+                        signatureRejected = true
                         null
                     } else {
                         val hash = sumsText.lines().firstOrNull { line ->
@@ -227,7 +229,15 @@ object GithubReleases : GithubRepository {
             } catch (_: Throwable) {
                 null
             }
-        } ?: foundAsset.digest
+        } ?: if (signatureRejected) {
+            return null
+        } else {
+            if (com.lagradost.cloudstream3.utils.UpdateSecurityGate.isManifestSignatureRequired()) {
+                android.util.Log.e("GithubReleases", "Mandatory SHA256SUMS manifest missing when Ed25519 verification is active!")
+                return null
+            }
+            foundAsset.digest
+        }
 
         return GithubFile(
             digest = digest,

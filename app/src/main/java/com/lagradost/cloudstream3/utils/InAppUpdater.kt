@@ -130,6 +130,9 @@ object InAppUpdater {
                     return null
                 }
                 Log.i(LOG_TAG, "Ed25519 signature verified for SHA256SUMS manifest.")
+            } else if (UpdateSecurityGate.isManifestSignatureRequired()) {
+                Log.e(LOG_TAG, "Mandatory Ed25519 signature (SHA256SUMS.sig) missing from release assets!")
+                return null
             }
 
             sumsText.lines().firstOrNull { line ->
@@ -144,6 +147,22 @@ object InAppUpdater {
             }
             null
         }
+    }
+
+    private suspend fun resolveVerifiedExpectedSha256(
+        assets: List<GithubAsset>,
+        targetAssetFileName: String,
+        useCache: Boolean = true
+    ): Pair<Boolean, String?> {
+        val hasManifestOrSig = assets.any {
+            it.name.equals("SHA256SUMS", ignoreCase = true) ||
+                it.name.equals("SHA256SUMS.txt", ignoreCase = true) ||
+                it.name.equals("SHA256SUMS.sig", ignoreCase = true) ||
+                it.name.equals("SHA256SUMS.minisig", ignoreCase = true)
+        }
+        val expectedSha256 = extractExpectedSha256(assets, targetAssetFileName, useCache = useCache)
+        val ok = expectedSha256 != null || (!hasManifestOrSig && !UpdateSecurityGate.isManifestSignatureRequired())
+        return ok to expectedSha256
     }
 
     private suspend fun Activity.getAppUpdate(installPrerelease: Boolean): Update {
@@ -282,7 +301,10 @@ object InAppUpdater {
             currentScore < remoteScore
         }
 
-        val expectedSha256 = extractExpectedSha256(found.assets, foundAsset.name)
+        val (manifestOk, expectedSha256) = resolveVerifiedExpectedSha256(found.assets, foundAsset.name, useCache = true)
+        if (!manifestOk) {
+            return Update(false, null, null, null, null)
+        }
         return Update(
             shouldUpdate,
             foundAsset.browserDownloadUrl,
@@ -386,7 +408,10 @@ object InAppUpdater {
             false
         }
 
-        val expectedSha256 = extractExpectedSha256(found.assets, foundAsset.name, useCache = false)
+        val (manifestOk, expectedSha256) = resolveVerifiedExpectedSha256(found.assets, foundAsset.name, useCache = false)
+        if (!manifestOk) {
+            return Update(false, null, null, null, null)
+        }
         return Update(
             shouldUpdate,
             foundAsset.browserDownloadUrl,
