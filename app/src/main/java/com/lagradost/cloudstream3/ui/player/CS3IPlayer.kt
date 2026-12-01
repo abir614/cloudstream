@@ -99,6 +99,7 @@ import com.lagradost.cloudstream3.utils.AppContextUtils.isUsingMobileData
 import com.lagradost.cloudstream3.utils.DeviceProfile
 import com.lagradost.cloudstream3.utils.DeviceTier
 import com.lagradost.cloudstream3.utils.CLEARKEY_DRM_UUID
+import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream3.utils.Coroutines.runOnMainThread
 import com.lagradost.cloudstream3.utils.DataStoreHelper.currentAccount
 import com.lagradost.cloudstream3.utils.DrmExtractorLink
@@ -638,7 +639,7 @@ class CS3IPlayer : IPlayer {
         try {
             val appCtx = com.lagradost.cloudstream3.CloudStreamApp.context ?: com.lagradost.cloudstream3.CloudStreamApp.appContext
             if (appCtx != null && (DeviceProfile.isLowEnd(appCtx) || DeviceProfile.isUltraPotato(appCtx))) {
-                com.lagradost.cloudstream3.utils.Coroutines.ioSafe {
+                ioSafe {
                     com.lagradost.cloudstream3.utils.SystemMemoryOptimizer.reclaimBackgroundMemory(
                         appCtx,
                         force = false,
@@ -1927,7 +1928,7 @@ class CS3IPlayer : IPlayer {
 
         // Potato device optimization: Unbind isolated extension sandbox process off main thread to reclaim ~35MB RAM
         val appCtx = context.applicationContext ?: context
-        com.lagradost.cloudstream3.utils.Coroutines.ioSafe {
+        ioSafe {
             com.lagradost.cloudstream3.services.ExtensionSandboxClient.releaseForPlayback(appCtx)
         }
 
