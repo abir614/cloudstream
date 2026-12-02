@@ -200,6 +200,13 @@ jobs:
           status = subprocess.check_output(["git", "status", "--short", "--", "library/api/"], text=True, errors="replace").strip()
           print(f"::warning::ABI_FILES files={files_info} git_status={status!r}")
 
+          if os.path.exists("library/api/android/library.api") and os.path.exists("library/api/jvm/library.api"):
+              res = subprocess.run(["diff", "-u", "library/api/jvm/library.api", "library/api/android/library.api"], capture_output=True, text=True, errors="replace")
+              adiff = res.stdout.splitlines()
+              print(f"::warning::ANDROID_VS_JVM_LINES total={len(adiff)}")
+              for i in range(0, min(len(adiff), 120), 10):
+                  print("::warning::AVJ " + " | ".join(adiff[i:i+10])[:3500])
+
           diff = subprocess.check_output(["git", "diff", "-U2", "--", "library/api/"], text=True, errors="replace")
           summary = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary:
