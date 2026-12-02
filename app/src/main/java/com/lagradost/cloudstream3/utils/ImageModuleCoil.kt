@@ -72,6 +72,10 @@ object ImageLoader {
             old?.connectionPool?.evictAll()
         } catch (_: Throwable) {
         }
+        try {
+            old?.dispatcher?.executorService?.shutdown()
+        } catch (_: Throwable) {
+        }
     }
 
     internal fun evictConnections() {
@@ -172,7 +176,6 @@ object ImageLoader {
         val tier = DeviceProfile.tier(context)
         val isPotato = DeviceProfile.isUltraPotato(context)
         val config = DeviceProfile.getCoilConfig(context)
-        val httpClient = getImageHttpClient(context)
         val coilDispatcher = when {
             isPotato -> Dispatchers.IO.limitedParallelism(6)
             tier == DeviceTier.LOW -> Dispatchers.IO.limitedParallelism(8)
@@ -198,7 +201,7 @@ object ImageLoader {
                     .build()
             }
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { httpClient }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { getImageHttpClient(context) }))
                 if (isBrokenHardware || tier == DeviceTier.LOW) {
                     add(BitmapFactoryDecoder.Factory())
                 }

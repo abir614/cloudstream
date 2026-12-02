@@ -484,6 +484,7 @@ class PlayerView @JvmOverloads constructor(
         mMediaSession?.release()
         mMediaSession = null
         exoPlayerView?.player = null
+        unregisterPipReceiver(context as? Activity)
 
         SubtitlesFragment.applyStyleEvent -= subStyleListener
 
@@ -491,6 +492,13 @@ class PlayerView @JvmOverloads constructor(
         autoHideHandler.removeCallbacksAndMessages(null)
 
         keepScreenOn(false)
+    }
+
+    private fun unregisterPipReceiver(activity: Activity?) {
+        val receiver = pipReceiver ?: return
+        pipReceiver = null
+        // Prevents java.lang.IllegalArgumentException: Receiver not registered
+        safe { activity?.unregisterReceiver(receiver) }
     }
 
     fun onPictureInPictureModeChanged(
@@ -502,6 +510,7 @@ class PlayerView @JvmOverloads constructor(
             if (isInPictureInPictureMode) {
                 // Hide the full-screen UI (controls, etc.) while in picture-in-picture mode.
                 piphide?.isVisible = false
+                unregisterPipReceiver(activity)
                 pipReceiver = object : BroadcastReceiver() {
                     override fun onReceive(context: Context, intent: Intent) {
                         if (ACTION_MEDIA_CONTROL != intent.action) return
@@ -525,10 +534,7 @@ class PlayerView @JvmOverloads constructor(
                 // Restore the full-screen UI.
                 piphide?.isVisible = true
                 callbacks?.exitedPipMode()
-                pipReceiver?.let {
-                    // Prevents java.lang.IllegalArgumentException: Receiver not registered
-                    safe { activity?.unregisterReceiver(it) }
-                }
+                unregisterPipReceiver(activity)
                 activity?.hideSystemUI()
                 hideKeyboard(this)
             }

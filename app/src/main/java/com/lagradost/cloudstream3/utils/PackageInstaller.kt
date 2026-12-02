@@ -121,17 +121,18 @@ class ApkInstaller(private val service: PackageInstallerService) {
 
                 session.openWrite(context.packageName, 0, size)
                     .use { outputStream ->
-                        val buffer = ByteArray(4 * 1024)
-                        var bytesRead = inputStream.read(buffer)
+                        inputStream.use { input ->
+                            val buffer = ByteArray(4 * 1024)
+                            var bytesRead = input.read(buffer)
 
-                        while (bytesRead >= 0) {
-                            outputStream.write(buffer, 0, bytesRead)
-                            bytesRead = inputStream.read(buffer)
-                            installProgress.invoke(bytesRead)
+                            while (bytesRead >= 0) {
+                                outputStream.write(buffer, 0, bytesRead)
+                                installProgress.invoke(bytesRead)
+                                bytesRead = input.read(buffer)
+                            }
                         }
 
                         session.fsync(outputStream)
-                        inputStream.close()
                     }
 
                 val installIntent = Intent(INSTALL_ACTION).apply {

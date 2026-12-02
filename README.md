@@ -15,7 +15,7 @@
 | **Pre-release** (Latest) | [![Download Pre-release](https://img.shields.io/badge/Download_Pre--release-Universal_APK-2979ff?style=for-the-badge&logo=android&logoColor=white)](https://github.com/abir614/cloudstream/releases/download/pre-release/CSB-prerelease-universal.apk) | [ARM64 (64-bit Phones/TVs)](https://github.com/abir614/cloudstream/releases/download/pre-release/CSB-prerelease-arm64-v8a.apk)<br>[ARMeabi-v7a (32-bit TV Boxes)](https://github.com/abir614/cloudstream/releases/download/pre-release/CSB-prerelease-armeabi-v7a.apk) | [Pre-release Notes](https://github.com/abir614/cloudstream/releases/tag/pre-release) |
 
 > [!IMPORTANT]
-> **Telemetry-less Version Notice**: The telemetry-less version of CloudStream is **v220 & less** (all releases up to and including `v220` contain zero telemetry or crash dispatch code). If you require an entirely telemetry-free build, download [CloudStream Release v220](https://github.com/abir614/cloudstream/releases/tag/v220). For newer releases (v221+), diagnostic telemetry is privacy-hardened (zero PII, edge-proxied, zero static API secrets) and can be fully disabled at any time in **Settings $\rightarrow$ Updates $\rightarrow$ Anonymous Crash Reporting**.
+> **Telemetry-less Version Notice**: The telemetry-less version of CloudStream is **v220 & less** (all releases up to and including `v220` contain zero telemetry or crash dispatch code). If you require an entirely telemetry-free build, download [CloudStream Release v220](https://github.com/abir614/cloudstream/releases/tag/v220). For newer releases (v221+), diagnostic telemetry is privacy-hardened (zero PII, edge-proxied, zero static API secrets) and can be fully disabled at any time in **Settings $\rightarrow$ Updates $\rightarrow$ Anonymous Error & Crash Reporting**.
 
 </div>
 
@@ -82,7 +82,7 @@ CloudStream incorporates an industry-first, **On-Device Artificial Intelligence 
 - **Battery-Adaptive Performance Scaling**:
   - **Performance (`HIGH`)**: Flagship SoCs, $\ge 7.0\text{ GiB}$ RAM 8-core devices, or capable mid-range hardware when battery optimization is set to Unrestricted (`96` max HTTP requests, `128 MB` player buffer, hardware bitmap decoding).
   - **Balanced (`MID`)**: Standard everyday mobile/TV hardware (`64` max HTTP requests, `48 MB` player buffer).
-  - **Power Safe (`LOW` / Ultra-Potato)**: Legacy, $\le 2\text{ GB}$ RAM, or low-end TV boxes (`16–32` max HTTP requests, `6–12 MB` player buffer, `RGB_565` bitmaps).
+  - **Power Safe (`LOW` / Ultra-Potato)**: Legacy, $\le 2\text{ GB}$ RAM, or low-end TV boxes (`24–40` max HTTP requests, `6–12 MB` player buffer, `RGB_565` bitmaps).
   - **Settings Override**: User can manually select between **Automatic**, **Performance**, **Balanced**, and **Power Safe** in Settings.
 
 ### 4. Playback & Video Streaming
@@ -92,7 +92,7 @@ CloudStream incorporates an industry-first, **On-Device Artificial Intelligence 
 - **TheIntroDB Video Skip Integration ([`TheIntroDBSkip.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/videoskip/TheIntroDBSkip.kt))**:
   - Seamless intro/recap/outro/credits skipping with graceful 404 and network fallback handling.
 - **Hardware-Adaptive Buffering (ExoPlayer / Media3)**:
-  - Tiers buffers dynamically: Low-end (10s min / 25s max / 12 MB target), Mid-range (20s / 45s / 48 MB), and High-end (30s / 60s / 128 MB).
+  - Tiers buffers dynamically: Ultra-Potato (6s min / 15s max / 6 MB target), Low-end (10s min / 25s max / 12 MB target), Mid-range (20s / 45s / 48 MB), and High-end (30s / 60s / 128 MB).
 
 ### 5. Privacy-First Resilient Local Library
 - **Bottom Navigation "Library" Menu ([`LibraryFragment.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/library/LibraryFragment.kt))**:
@@ -112,12 +112,12 @@ CloudStream incorporates an industry-first, **On-Device Artificial Intelligence 
   - Blocks loopback (`127.0.0.0/8`, `::1`), RFC-1918 private subnets (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), Carrier-Grade NAT (`100.64.0.0/10`), link-local / cloud metadata (`169.254.169.254`), and IPv6 ULA (`fc00::/7`).
   - Opt-in LAN toggle available for local media servers (Jellyfin, Kodi, local NAS).
 - **Privacy-First Multi-Tier DNS Fallback, Shared DoH Pooling & Subnet Transfer Maze ([`DohProviders.kt`](app/src/main/java/com/lagradost/cloudstream3/network/DohProviders.kt))**:
-  - **Tier 1 (Privacy DoH)**: Queries zero-logging encrypted resolvers **Mozilla Cloudflare DoH** (`https://mozilla.cloudflare-dns.com/dns-query`) $\rightarrow$ **Quad9 DoH** (`https://dns10.quad9.net/dns-query`) with dual-stack IPv4/IPv6 bootstrap hosts, a shared lightweight bootstrap `OkHttpClient` pool, and cache-uncoupled fast-fail timeouts (`1500ms` connect/read/write, `2000ms` call).
-  - **Tier 2 (High-Speed Edge DoH)**: Queries **Cloudflare DoH** $\rightarrow$ **Google DoH** within the remaining cascade budget.
+  - **Tier 1 (Primary DoH)**: Queries zero-logging encrypted resolvers **Quad9 Unfiltered DoH** (`https://dns10.quad9.net/dns-query`) + **Mozilla Cloudflare DoH** (`https://mozilla.cloudflare-dns.com/dns-query`) with IPv4/IPv6 bootstrap hosts, racing dual-thread on `MID`/`HIGH` and running sequentially on `LOW`/`Ultra-Potato` via the shared `sharedDohBootstrapClient` pool and cache-uncoupled fast-fail timeouts (`1400ms` connect/read/write, `1800ms` callTimeout).
+  - **Tier 2 (Secondary DoH)**: Queries **Google DoH** (`https://dns.google/dns-query`) $\rightarrow$ **AdGuard Unfiltered DoH** (`https://unfiltered.adguard-dns.com/dns-query`) within the remaining cascade budget.
   - **Tier 3 (Primary Plain DNS)**: Direct UDP 53 Anycast to Quad9 (`9.9.9.10`, `149.112.112.10`) & Cloudflare (`1.1.1.1`, `1.0.0.1`) if DoH is blocked by hostile firewalls.
-  - **Tier 4 (Edge Plain DNS)**: Direct UDP 53 Anycast to Google & AdGuard.
+  - **Tier 4 (Secondary Plain DNS)**: Direct UDP 53 Anycast to Google & AdGuard.
   - **Tier 5 (System Fallback)**: Transparent Android `Dns.SYSTEM` fallback.
-  - Bounded by `4000ms` cascade deadlines, shared cross-client `CachedDns` resolver instances (5-minute TTL / 512-host LRU cache shared across API, Coil, and playback clients), and **Subnet Data Transfer Maze (`SafeDns.mazeSubnetRotate`)** which interleaves `/24` IPv4 and `/48` IPv6 edge IPs across connections.
+  - Bounded by `4500ms` (`MID`/`HIGH` dual-thread) / `5500ms` (`LOW`/`Ultra-Potato` sequential) cascade deadlines, shared cross-client `CachedDns` resolver instances (5-minute TTL / 512-host LRU cache shared across API, Coil, and playback clients), and **Subnet Data Transfer Maze (`SafeDns.mazeSubnetRotate`)** which interleaves `/24` IPv4 and `/48` IPv6 edge IPs across connections.
   - **ExoPlayer / Media3 & Coil Alignment**: When DoH is enabled (`dns != 0`) or on ultra-potato hardware, Cronet is bypassed in [`CS3IPlayer.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/player/CS3IPlayer.kt) so streams route via `OkHttpDataSource(app.baseClient)` (honoring DoH and avoiding native Cronet memory overhead on low-RAM boxes), while Coil shares the same DNS resolver cache via [`ImageModuleCoil.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/ImageModuleCoil.kt).
 - **Transparent Network-Level Travel Compression ([`RequestsHelper.kt`](app/src/main/java/com/lagradost/cloudstream3/network/RequestsHelper.kt))**:
   - Automatically negotiates and decompresses HTTP payloads (`gzip`, `deflate`) for scraper manifests, repository indexes, JSON APIs, and subtitle files via a zero-allocation streaming interceptor.
@@ -148,14 +148,14 @@ CloudStream incorporates an industry-first, **On-Device Artificial Intelligence 
 - **Hardware-Adaptive AI & Low-Resource Android TV Optimization ([`OnDeviceNsfwClassifier.kt`](app/src/main/java/com/lagradost/cloudstream3/domain/engine/OnDeviceNsfwClassifier.kt))**:
   - **Full-INT8 Quantized GantMan MobileNetV2 Active Across 100% of Android Tiers**: Real neural NSFW detection runs across all device tiers (including low-end hardware, Android Go, and budget TV sticks) using INT8 weights and activations (w8a8) with UINT8 raw byte input (`[1, 224, 224, 3]`) and FLOAT32 5-class outputs (`[drawings, hentai, neutral, porn, sexy]`).
   - **Zero-Heap Virtual Memory Mapping**: Direct `MappedByteBuffer` loading from uncompressed APK assets via `FileChannel.map()`, consuming 0 KB of JVM heap memory.
-  - **Dynamic Resource-Adaptive Concurrency Controller**: Real-time Linux kernel telemetry (`availMem`, `lowMemory` flag, JVM free heap, online CPU cores) dynamically tunes concurrency via `getNsfwExecutionConfig(ctx)`. Low-end devices with $\ge 350$ MB free RAM and $\ge 4$ cores scale to **2 parallel workers**, cutting feed processing time by **over 50%**. Devices under memory pressure dynamically throttle to **1 worker** with pacing delays to prevent low-memory killer (LMK) aborts. Mid-range and flagship devices scale up to 4–6 workers.
+  - **Dynamic Resource-Adaptive Concurrency Controller**: Real-time Linux kernel telemetry (`availMem`, `lowMemory` flag, JVM free heap, online CPU cores) dynamically tunes concurrency via `getNsfwExecutionConfig(ctx)`. Low-end devices with $\ge 140$ MB free RAM, $\ge 4$ cores, and $\ge 16$ MB free heap run **1 dedicated TFLite session (2 interpreter threads with ARM NEON XNNPACK, `preloaderConcurrency = 3`, `2ms` cooperative yield)**, preventing LMK aborts while maintaining smooth scrolling. `MID` devices scale to `2–3` sessions (`preloaderConcurrency = 12`) and `HIGH` devices scale to `3–4` sessions (`preloaderConcurrency = 20`).
   - **Hardware & Kernel Acceleration**:
-    - **ARM NEON SIMD Vector Acceleration (XNNPACK)**: Enabled across all 64-bit platforms (`useXnnpack = has64Bit`), accelerating INT8 tensor convolutions by **4x to 8x** with reduced thermals.
+    - **ARM NEON SIMD Vector Acceleration (XNNPACK)**: Enabled wherever ARM NEON/ASIMD or 64-bit support is present (`hasNeon || has64Bit`) when memory headroom permits, accelerating INT8 tensor convolutions while reducing thermals.
     - **Linux Kernel Virtual Memory Pre-Faulting (`MADV_WILLNEED`)**: Calls `buffer.load()` (`madvise(MADV_WILLNEED)`) during initialization, pre-faulting model weight pages into DRAM page cache upfront to eliminate flash storage I/O stalls during inference.
     - **Hot-Loop Optimization**: Unrolled normalization loop eliminates 14,784 redundant branch checks per poster.
-  - **Viewport-First Hardware-Adaptive Preloading & Scroll Verification**: All device tiers preload initial visible viewport targets (`4–8` posters with `6s`/`10s` bounds and cooperative `15–30ms` pacing on low-end/potato hardware) so Home launches quickly without 40–180s stalls, while offscreen posters are metadata-screened upfront and verified lazily on scroll with persistent O(1) disk/memory score caches.
+  - **Viewport-First Hardware-Adaptive Preloading & Scroll Verification**: All device tiers preload initial visible viewport targets (`4–8` posters with `6s`/`10s` bounds and cooperative `2ms`/`25ms` pacing on low-end/potato hardware) so Home launches quickly without 40–180s stalls, while offscreen posters are metadata-screened upfront and verified lazily on scroll with persistent O(1) disk/memory score caches.
   - **Perceptual dHash Deduplication**: Computes a 64-bit difference hash (`computeDHash64`) directly from a 48x48 sample in < 0.002ms, caching scores across mirror CDNs in O(1).
-  - **Fail-Safe Critical Memory Pressure Fallback**: Dynamically throttles to 1 non-XNNPACK worker below `180 MB` avail RAM / `20 MB` free heap, and switches to the zero-native-allocation skin chrominance heuristic (< 0.05ms, 0 MB native RAM) if available physical RAM drops below `25 MB`, JVM remaining heap drops below `8 MB`, or the OS flags `lowMemory`.
+  - **Fail-Safe Critical Memory Pressure Fallback**: Dynamically throttles to 1 single-threaded non-XNNPACK worker (`25ms` pacing) when `lowMemory` is flagged, `< 130 MB` avail RAM, `< 14 MB` free heap, or `<= 2` cores, and switches to the zero-native-allocation skin chrominance heuristic (< 0.05ms, 0 MB native RAM) when `lowMemory` is signaled, available physical RAM drops below `25 MB`, or JVM remaining heap drops below `8 MB`.
   - **Calibrated Zero-Leakage Visual Sensitivity Scale**:
     - **Moderate / Mid (0.20)**: Default zero-leakage threshold completely eliminating visual content leakage for provocative, ecchi, and suggestive posters.
     - **Extreme / High (0.10)**: Super-strict shield blocking all provocative, ecchi, and high-exposure art.
@@ -168,7 +168,7 @@ CloudStream incorporates an industry-first, **On-Device Artificial Intelligence 
     - **Critical Errors (`🛑 CLOUDSTREAM BATCH DIAGNOSTIC REPORT`)**: MediaCodec video decoder crashes, native playback initialization failures, binder connection drops, and plugin runtime exceptions.
     - **Diagnostic Warnings (`⚠️ CLOUDSTREAM BATCH DIAGNOSTIC REPORT`)**: Coroutine cancellations, non-fatal fallback events, resource thrashing warnings, and stream format fallback notices.
     - **Hardware Forensic Fingerprint**: Device model, SoC platform ID, RAM capacity, zRAM swap, CPU core count & architecture (32-bit ARMv7 vs 64-bit ARMv8), Device Performance Tier (`LOW`, `MID`, `HIGH`), Android OS version & API level, Linux Kernel version, App Build flavor & version code, and Active Plugin ID.
-  - **Zero PII & Data Privacy**: All telemetry undergoes automatic IP redaction (`[REDACTED_IP]`), query-parameter cleaning, and credential sanitization before transmission. Zero user account credentials, browsing history, or personal data are ever collected. Users can disable telemetry at any time via **Settings $\rightarrow$ Updates $\rightarrow$ Anonymous Crash Reporting**.
+  - **Zero PII & Data Privacy**: All telemetry undergoes automatic IP redaction (`[REDACTED_IP]`), query-parameter cleaning, and credential sanitization before transmission. Zero user account credentials, browsing history, or personal data are ever collected. Users can disable telemetry at any time via **Settings $\rightarrow$ Updates $\rightarrow$ Anonymous Error & Crash Reporting**.
 - **Zero Static Ingestion Secrets in APK**: The APK contains ZERO symmetric keys, Telegram Bot Tokens, or Chat IDs for telemetry dispatch; all forensic destination credentials reside exclusively in the serverless Cloudflare Worker proxy at the edge.
 - **Z+ Zero-Trust Anti-MITM Verification**: Handshakes are digitally signed by the edge worker using an ECDSA P-256 private key and verified on-device against a pinned SPKI public key before any shared secrets are derived, mathematically aborting any MITM interception attempt.
 - **Ephemeral Key Exchange (NIST P-256) & Forward Secrecy**: Handshake generates single-use ECDH keypairs and derives 256-bit AES-GCM session keys via HKDF-SHA256 with epoch salts.
@@ -196,7 +196,7 @@ CloudStream incorporates an industry-first, **On-Device Artificial Intelligence 
 - **Stable Builds**: Package ID `com.lagradost.cloudstream3.stable`, App Name **`CloudStream`**.
 - *Side-by-Side Coexistence*: Both flavors can be installed simultaneously alongside official upstream releases without signature collisions.
 
-Each Pre-release CI run publishes organized APKs (both versioned `CSB-prerelease-v<BUILD>-*` and stable-download-link `CSB-prerelease-*` aliases for `arm64-v8a`, `armeabi-v7a`, and `universal`), `release.json`, `SHA256SUMS`, `classes.jar`, and `app-sources.jar` (while Stable Release builds attach `CloudStream-*` APKs, `SHA256SUMS`, `classes.jar`, and `app-sources.jar`).
+Each Pre-release CI run publishes organized APKs (both versioned `CSB-prerelease-v<BUILD>-*` and stable-download-link `CSB-prerelease-*` aliases for `arm64-v8a`, `armeabi-v7a`, and `universal`), `release.json`, `SHA256SUMS` (+ `SHA256SUMS.sig` when signed), `classes.jar`, and `app-sources.jar` (while Stable Release builds attach `CloudStream-*` APKs, `release.json`, `SHA256SUMS`, `classes.jar`, and `app-sources.jar`).
 
 ---
 

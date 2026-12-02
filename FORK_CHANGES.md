@@ -43,14 +43,14 @@ This document catalogues all intentional architectural deviations, security hard
   3. **Tier 3 (Primary Plain DNS)**: Direct UDP 53 Anycast to Quad9 (`9.9.9.10`, `149.112.112.10`) and Cloudflare (`1.1.1.1`, `1.0.0.1`).
   4. **Tier 4 (Edge Plain DNS)**: Direct UDP 53 Anycast to Google (`8.8.8.8`, `8.8.4.4`) and AdGuard (`94.140.14.140`, `94.140.14.141`).
   5. **Tier 5 (System Fallback)**: Transparent Android `Dns.SYSTEM` fallback.
-- **Bounded Total Budget & Shared DoH Pool**: Enforces a `4000ms` cascading deadline (`1500ms` connect/read/write fast-fail client timeout, `2000ms` call timeout, `1000ms` UDP fallback timeout) per lookup while sharing one lightweight `sharedDohBootstrapClient` and cross-client `CachedDns` instances across API, Coil, and player clients without duplicating `OkHttpClient` thread pools.
+- **Bounded Total Budget & Shared DoH Pool**: Enforces a cascading deadline (`4500ms` dual-thread on `MID`/`HIGH`, `5500ms` sequential on `LOW`/`UltraPotato`, with `1400ms` connect/read/write and `1800ms` callTimeout on `fastDohClient`) per lookup while sharing one lightweight `sharedDohBootstrapClient` and cross-client `CachedDns` instances across API, Coil, and player clients without duplicating `OkHttpClient` thread pools.
 - **ExoPlayer / Media3 DNS & Low-RAM Alignment**: When DoH is enabled (`dns != 0`) or on `DeviceProfile.isUltraPotato` hardware, Cronet is bypassed in [`CS3IPlayer.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/player/CS3IPlayer.kt) so video chunks route through `OkHttpDataSource(app.baseClient)` (honoring DoH and avoiding native Cronet memory/cache overhead on low-RAM boxes).
 - **Cronet Thread Pool Lifecycle Management**: Replaced ad-hoc `Executors.newSingleThreadExecutor()` with a shared daemon-backed executor in [`CS3IPlayer.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/player/CS3IPlayer.kt), preventing unmanaged thread accumulation across stream/quality changes.
-- **Hardware-Adaptive HTTP Disk Cache Scaling**: Scaled OkHttp disk cache dynamically in [`DeviceProfile.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/DeviceProfile.kt) and [`RequestsHelper.kt`](app/src/main/java/com/lagradost/cloudstream3/network/RequestsHelper.kt) (15MB on ultra-potato, 30MB on low, 50MB on mid, 100MB on high), safeguarding eMMC storage on low-end TV sticks.
-- **Ultra-Potato Coil Concurrency Bounds**: Scaled image network dispatcher (`maxRequests = 16`, `maxRequestsPerHost = 6`) and connection pool (`maxIdle = 3`, `keepAlive = 2m`) on low-RAM devices (<= 768MB) in [`ImageModuleCoil.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/ImageModuleCoil.kt) to prevent file descriptor exhaustion during fast poster scrolling.
+- **Hardware-Adaptive HTTP Disk Cache Scaling**: Scaled OkHttp disk cache dynamically in [`DeviceProfile.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/DeviceProfile.kt) and [`RequestsHelper.kt`](app/src/main/java/com/lagradost/cloudstream3/network/RequestsHelper.kt) (`12 MiB` on ultra-potato, `20 MiB` on low, `50 MiB` on mid, `100 MiB` on high), safeguarding eMMC storage on low-end TV sticks.
+- **Coil Network Concurrency Bounds**: Scaled image network dispatcher and connection pool in [`ImageModuleCoil.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/ImageModuleCoil.kt) (`maxRequests = 36`, `maxPerHost = 16`, `maxIdle = 10` on ultra-potato; `48/18/16` on low; `80/24/24` on mid; `128/48/48` on high) to balance smooth poster scrolling with bounded socket usage on low-RAM devices.
 - **Smart Next-Episode Auto-Selection**: Persists and automatically propagates the user-chosen video source (`source`, `name`, `quality`), audio track language, and subtitle preferences across episodes in [`GeneratorPlayer.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/player/GeneratorPlayer.kt).
 - **High-Concurrency Source Extraction Acceleration**: Offloaded link generation to `Dispatchers.IO` in [`PlayerGeneratorViewModel.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/player/PlayerGeneratorViewModel.kt), implemented fast prefix domain matching with memoized clean URLs in [`ExtractorApi.kt`](library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/ExtractorApi.kt), and enabled Fast-Start immediately upon preferred source arrival.
-- **Device-Adaptive Video Buffer & Cache Protection**: Hard-capped ExoPlayer RAM buffers to 8MB and completely bypassed SQLite disk caching on ultra-potato devices in [`CS3IPlayer.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/player/CS3IPlayer.kt), preventing eMMC thrashing and OOM crashes.
+- **Device-Adaptive Video Buffer & Cache Protection**: Hard-capped ExoPlayer RAM buffers (`6 MB` on ultra-potato, `12 MB` on low) and completely bypassed SQLite disk caching on ultra-potato devices in [`CS3IPlayer.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/player/CS3IPlayer.kt), preventing eMMC thrashing and OOM crashes.
 - **Plugin Runtime Interceptors & Utility Compatibility**: Restored [`CloudflareKiller`](app/src/main/java/com/lagradost/cloudstream3/network/CloudflareKiller.kt) and [`DdosGuardKiller`](app/src/main/java/com/lagradost/cloudstream3/network/DdosGuardKiller.kt) with thread-safe `ConcurrentHashMap` cookie stores, alongside [`IDisposable`](app/src/main/java/com/lagradost/cloudstream3/utils/IDisposable.kt) and [`BackupAPI`](app/src/main/java/com/lagradost/cloudstream3/syncproviders/BackupAPI.kt), guaranteeing 100% binary compatibility for third-party extensions and challenge solvers.
 - **SELinux Audit Compliance**: Converted kernel version querying in [`DeviceProfile.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/DeviceProfile.kt) to prioritize `System.getProperty("os.version")`, eliminating kernel `avc: denied` audit warnings for `proc_version` on Android 14+ devices.
 - **Targeted Android TV Content Provider Guard**: Wrapped TV Channel initialization in [`TvChannelUtils.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/TvChannelUtils.kt) and [`MainActivity.kt`](app/src/main/java/com/lagradost/cloudstream3/MainActivity.kt) with package provider existence checks, eliminating `Failed to find provider info for android.media.tv` warnings on phones/tablets.
@@ -144,19 +144,19 @@ This document catalogues all intentional architectural deviations, security hard
 - **`HIGH`**: Devices with >4GB total RAM.
 
 ### 4.2 Network Concurrency Scaling
-- **LOW**: Max requests: 32 (16 on ultra-potato), max per host: 10 (4 on ultra-potato), idle connections: 6 (2 on ultra-potato), keep-alive: 2 min (1 min on ultra-potato), disk cache: 30 MiB (15 MiB on ultra-potato).
-- **MID**: Max requests: 64, max per host: 16, idle connections: 12, keep-alive: 4 min, disk cache: 50 MiB.
-- **HIGH**: Max requests: 96, max per host: 24, idle connections: 20, keep-alive: 5 min, disk cache: 100 MiB.
+- **LOW**: Max requests: `40` (`24` on ultra-potato), max per host: `14` (`10` on ultra-potato), idle connections: `10` (`6` on ultra-potato), keep-alive: `2 min`, disk cache: `20 MiB` (`12 MiB` on ultra-potato).
+- **MID**: Max requests: `64`, max per host: `16`, idle connections: `12`, keep-alive: `4 min`, disk cache: `50 MiB`.
+- **HIGH**: Max requests: `96`, max per host: `24`, idle connections: `20`, keep-alive: `5 min`, disk cache: `100 MiB`.
 
 ### 4.3 Image Caching & Decoding (Coil) (§5.5)
-- **LOW**: 10% memory cache (5% on ultra-potato), crossfade disabled (0ms), hardware bitmaps disabled, `RGB_565` bitmap configuration (halving poster memory consumption).
-- **MID**: 20% memory cache, 150ms crossfade, hardware bitmaps enabled, `ARGB_8888`.
-- **HIGH**: 25% memory cache, 150ms crossfade, hardware bitmaps enabled, `ARGB_8888`.
+- **LOW**: `20%` memory cache (`15%` on ultra-potato), `48 MiB` disk cache (`32 MiB` on ultra-potato), crossfade disabled (`0ms`), hardware bitmaps disabled, `RGB_565` bitmap configuration (halving poster memory consumption).
+- **MID**: `25%` memory cache, `512 MiB` disk cache, `150ms` crossfade, hardware bitmaps enabled, `ARGB_8888`.
+- **HIGH**: `30%` memory cache, `1024 MiB` disk cache, `150ms` crossfade, hardware bitmaps enabled, `ARGB_8888`.
 
 ### 4.4 Media3 / ExoPlayer LoadControl Buffers (§5.6)
-- **LOW**: Minimum buffer: 10s, maximum buffer: 25s, target buffer: 12 MB, back buffer: 5s.
-- **MID**: Minimum buffer: 20s, maximum buffer: 45s, target buffer: 48 MB, back buffer: 15s.
-- **HIGH**: Minimum buffer: 30s, maximum buffer: 60s, target buffer: 128 MB, back buffer: 30s.
+- **LOW**: Minimum buffer: `10s` (`6s` ultra-potato), maximum buffer: `25s` (`15s` ultra-potato), target buffer: `12 MB` (`6 MB` ultra-potato), back buffer: `5s` (`2s` ultra-potato).
+- **MID**: Minimum buffer: `20s`, maximum buffer: `45s`, target buffer: `48 MB`, back buffer: `15s`.
+- **HIGH**: Minimum buffer: `30s`, maximum buffer: `60s`, target buffer: `128 MB`, back buffer: `30s`.
 
 ### 4.5 Packaging & Native ABI Optimization (§6.1)
 - **Focused ABI Splits**: Builds package `arm64-v8a` and `armeabi-v7a` plus an optional universal APK, dropping obsolete standalone x86 emulator releases.
@@ -180,17 +180,16 @@ This document catalogues all intentional architectural deviations, security hard
 - **Hybrid Filtering**: Hybrid Rust native token analysis and JVM token matching.
 - **Family-Safe Default-Off Content**: Adult (18+) / NSFW content is disabled by default across Feed, Carousel, Search, and Extension discovery (`enable_nsfw_on_providers_key` defaults to `false`) for family-safe viewing.
 - **Calibrated Three-Tier Sensitivity & Visual Thresholds**:
-  - **Moderate (Default / Family Safe)**: Calibrated at threshold `0.30f`. Strictly blocks explicit adult content, ecchi, lewd, smut, and provocative/sexy photos (bikinis, lingerie, exposed cleavage, seductive poses) so family moments are never compromised.
-  - **Extreme (Peak Shield)**: Calibrated at threshold `0.15f`. Peak highest filtering blocking all adult, ecchi, beach/swimwear, mild exposure, waifu, provocative romance tropes, and empty posters.
-  - **Low (Hardcore Filter Only)**: Calibrated at threshold `0.55f`. Strictly filters explicit hardcore pornography, hentai, and near-total nudity, while permitting mild/moderate hot/sexy content.
+  - **Moderate (Default / Family Safe)**: Calibrated at default visual threshold `0.20f`. Strictly blocks explicit adult content, ecchi, lewd, smut, and provocative/sexy photos (bikinis, lingerie, exposed cleavage, seductive poses) so family moments are never compromised.
+  - **Extreme (Peak Shield)**: Calibrated at default visual threshold `0.10f`. Peak highest filtering blocking all adult, ecchi, beach/swimwear, mild exposure, waifu, provocative romance tropes, and empty posters.
+  - **Low (Hardcore Filter Only)**: Calibrated at default visual threshold `0.40f`. Strictly filters explicit hardcore pornography, hentai, and near-total nudity, while permitting mild/moderate hot/sexy content.
   - Upgraded on-device visual classifier to a Full-INT8 Quantized (w8a8, ~4.8 MB) version of GantMan's 5-class MobileNetV2 neural network (`[drawings, hentai, neutral, porn, sexy]`) with UINT8 input tensor (`[1, 224, 224, 3]`) and FLOAT32 probability output.
   - **Zero-Heap MappedByteBuffer Loading**: Directly memory-maps uncompressed model bytes from APK assets via Linux `mmap()`, completely avoiding JVM heap allocation spikes (0 KB heap).
   - **UINT8 Raw Byte Preprocessing & RGB_565 Scratchpad**: Feeds raw 0–255 pixel bytes into a direct reusable native `ByteBuffer` (150,528 bytes) and an `RGB_565` scratch canvas, eliminating 150,528 floating-point normalizations per frame and cutting memory by 75% without GC thrashing.
-  - **Low-Resource Safe Interpreter & Hardware Acceleration**:
-    - Initializes TFLite Interpreter with 2 CPU threads and XNNPACK acceleration (`setNumThreads(2)`, `setUseXNNPACK(true)`).
-    - Runs efficiently on ultra-low-resource Cortex-A53 quad-core SoCs (such as the Allwinner H313 Android TV SoC with a strict 500MB runtime RAM ceiling) using ARM NEON INT8 gemm microkernels across 2 cores while leaving 2 cores free for video playback buffers and UI rendering.
-    - Gracefully scales to mid-range and flagship Android devices with universal platform-agnostic TFLite portability and automatic safe fallback to standard CPU execution.
-    - **Emergency Memory Pressure Protection**: Under critical low-memory conditions (< 25MB runtime heap remaining), automatically redirects to zero-native-allocation skin chrominance heuristic to eliminate Low Memory Killer (LMK) aborts.
+  - **Adaptive Interpreter & Hardware Acceleration**:
+    - Dynamically configures threads and XNNPACK (`hasNeon || has64Bit`) via `getNsfwExecutionConfig(ctx)`: `LOW` with headroom runs `1` 2-thread session with XNNPACK; critical low memory (`< 130 MB` avail RAM / `< 14 MB` free heap / `<= 2` cores) drops to `1` single-threaded non-XNNPACK worker; `MID`/`HIGH` scale to `2–4` parallel sessions.
+    - Gracefully scales across ARMv7/ARMv8 Android TV boxes, mid-range phones, and flagship devices with automatic safe fallback to standard CPU execution.
+    - **Emergency Memory Pressure Protection**: Under critical low-memory conditions (`lowMemory`, `< 25 MB` avail RAM, or `< 8 MB` JVM remaining heap), automatically redirects to zero-native-allocation skin chrominance heuristic to eliminate Low Memory Killer (LMK) aborts.
   - **Downsampling Utilities**: Integrated `inSampleSize` power-of-2 downsampler and RGB_565 configuration for compressed byte arrays, files, and video frames.
   - **Calibrated Chrominance Clustering & Single-Lock Canvas**: Calibrated YCbCr skin clustering enforces human torso/face spatial correlation and rejects monochrome, desert, wood, earth-tone, and sepia backdrops. Scratchpad canvas initialization is atomic under a single lock without double-synchronization penalties.
 - **Zero-Allocation Card Badge Corner Styling & View Holder Tag Caching ([`SearchResultBuilder.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/search/SearchResultBuilder.kt))**:
@@ -216,17 +215,17 @@ Cloud/multi-account profile switching is removed from launcher/home flows and st
 
 - **Z+ Isolated Security Gate**: Updates require an ephemeral single-use challenge nonce and pass package identity, anti-rollback, and signing certificate fingerprint validation before execution.
 - **Interactive Update Confirmation**: Prompts the user upon download completion and consumes the single-use token only when the user confirms.
-- **Streamlined Packaging**: Each release generates exactly 6 artifacts (`arm64-v8a`, `armeabi-v7a`, `universal`, `SHA256SUMS`, `classes.jar`, `app-sources.jar`), eliminating duplicate untagged binaries.
+- **Streamlined Packaging**: Release builds attach organized APKs (`arm64-v8a`, `armeabi-v7a`, `universal`, plus stable-URL aliases on Pre-release), `SHA256SUMS` (+ `SHA256SUMS.sig` when signed), `release.json`, `classes.jar`, and `app-sources.jar`.
 
 ---
 
 ## 8. Security Advisories & Dependency Upgrades
 - **org.json / JSON-Java (CVE-2026-59171 / GHSA-ghc9-756g-vrcv)**: Excluded vulnerable transitive `org.json:json:20251224` from `com.github.Blatzar:NiceHttp:0.4.18`, enforced `org.json:json:20260814` across all Gradle configurations via `resolutionStrategy.force` and `resolutionStrategy.eachDependency`, and added dependency constraints across `:app` and `:library` to eliminate unbounded numeric string resource-exhaustion DoS vulnerabilities (Dependabot Alert #77).
-- **Google Guava (CVE-2026-102554 / GHSA-xxph-c9ww-hj94)**: Enforced `com.google.guava:guava:33.7.2-android` via Gradle `resolutionStrategy` to eliminate uncontrolled deserialization memory allocation DoS vulnerabilities.
+- **Google Guava (CVE-2026-102554 / GHSA-xxph-c9ww-hj94)**: Enforced `com.google.guava:guava` (`33.8.0-android`) via Gradle `resolutionStrategy` / catalog alignment to eliminate uncontrolled deserialization memory allocation DoS vulnerabilities.
 - **Jackson Databind (CVE-2026-59889 / GHSA-5gvw-p9qm-jgwh)**: Validated zero usage of `@JsonView` annotations across the entire codebase. Strictly pinned Jackson `2.13.5` to maintain `minSdk 23` backwards compatibility for Android TV and Fire TV sticks without risk.
 - **Rust Core `ctutils` (RUSTSEC-2026-0385)**: Upgraded `ctutils` to `0.4.4` to fix non-constant-time mask generation and `u128` comparisons, and replaced yanked `inout 0.2.3` with `0.2.5`.
 - **Media3 & NextLib Strictly Pinned**: Retained `androidx.media3 = 1.9.3` and strictly pinned `nextlibMedia3 = { strictly = "1.9.3-0.12.0" }`. Upgrading to 1.11.1+ breaks the internal package bindings in `androidx.media3.extractor.mkv` (`UpdatedMatroskaExtractor.kt`). Strictly pinning ensures automated bots do not introduce binary/symbol compilation breakage.
-- **Resolved Pull Requests**: Merged Dependabot PRs #27 (kotlinx.serialization 1.12.0), #28 (serde_json 1.0.154), #29 (nextlibMedia3), #30 (ed25519-dalek 3.0.0), and #31 (appcompat 1.8.0).
+- **Resolved Pull Requests**: Merged Dependabot PRs #27 (`kotlinx.serialization` -> now `1.13.0`), #28 (`serde_json`), #29 (`nextlibMedia3`), #30 (`ed25519-dalek`), and #31 (`appcompat 1.8.0`).
 
 ---
 
@@ -240,7 +239,7 @@ Cloud/multi-account profile switching is removed from launcher/home flows and st
 ### 10.1 Instant Warm Starts & Persistent Main Page Cache
 - **Persistent Disk Serialization (`MainPageDiskCache`)**: Serializes homepage feed responses to a dedicated app cache directory (`cs3_mainpage_cache`) with a 24-hour TTL.
 - **Stale-While-Revalidate Rendering**: `HomeViewModel` loads from memory or disk cache immediately on cold/warm startup. The homepage populates instantly without showing a blank screen or wiping existing UI, revalidating against upstream providers in the background.
-- **Coil Poster Cache Retention**: Configured disk cache size (up to 1GB on high tiers, 128MB on low tiers) persists across process exits without premature truncation.
+- **Coil Poster Cache Retention**: Configured disk cache size (`1024 MiB` on high tiers, `512 MiB` on mid, `32–48 MiB` on low/potato tiers) persists across process exits without premature truncation.
 
 ### 10.2 Startup Blank Screen Elimination
 - **Diff-Commit Bound Lifecycle**: In `HomeFragment`, loading shimmer indicators are dismissed and content recycler views made visible strictly within `AsyncListDiffer`'s commit callback. Shimmer only clears when child view holders have completed binding and layout, eliminating the 2-3 second blank pause during initial load.
@@ -259,9 +258,9 @@ Cloud/multi-account profile switching is removed from launcher/home flows and st
   - Search concurrency restricted to 2 concurrent tasks.
   - Video playback buffer bounded to 6MB target and 2s back-buffer.
   - Download buffer limit bounded to 5MB (down from 10MB/80MB).
-  - Coil image memory cache constrained to 5% of available heap.
+  - Coil image memory cache set to `15%` (`LOW` ultra-potato) / `20%` (`LOW`) of app heap.
   - RecyclerView `itemViewCacheSize` dynamically scaled across both master feeds and individual horizontal rows (`HomeParentItemAdapter`, `SearchFragment`, `HomeFragment`).
-- **Nested RecyclerView GapWorker Prefetching**: Configured `isItemPrefetchEnabled = true` and `initialPrefetchItemCount` (`DeviceProfile.getInitialPrefetchItemCount`) across all linear layouts in `LinearListLayout.kt` (4 items on standard tiers, 2 on ultra-potato). Enables the Android RenderThread GapWorker to pre-bind horizontal cards during idle frame intervals, eliminating frame drop spikes when horizontal rows enter the viewport.
+- **Nested RecyclerView GapWorker Prefetching**: Configured `isItemPrefetchEnabled = true` and `initialPrefetchItemCount` (`DeviceProfile.getInitialPrefetchItemCount`) across linear layouts (`6` items on `HIGH`, `4` items on `MID`/`LOW`). Enables the Android RenderThread GapWorker to pre-bind horizontal cards during idle frame intervals, eliminating frame drop spikes when horizontal rows enter the viewport.
 - **Dynamic Display Refresh Rate Optimization**: In `MainActivity.kt` (`optimizeDisplayRefreshRate`), automatically inspects `supportedModes` and requests highest available refresh rate (90Hz, 120Hz, 144Hz) on Android M+ (API 23+) strictly matching the current screen resolution, delivering butter-smooth 90/120fps UI scrolling on capable hardware while conserving battery on ultra-potato devices.
 
 ---
@@ -334,7 +333,7 @@ For full transparency, developers and users can inspect live, real-time diagnost
 - **IP Address Anonymization**: All IPv4 and IPv6 addresses occurring in log lines, stack traces, and socket connection dumps are scrubbed and replaced with `[REDACTED_IP]`.
 - **Credential Stripping**: URL queries, authorization headers, and bearer tokens are automatically purged before dispatch.
 - **Zero Personally Identifiable Information (PII)**: No user viewing history, search queries, personal media lists, or account credentials are ever logged or transmitted.
-- **User Opt-Out**: Log ingestion and remote transmission can be fully turned off at any time under **Settings $\rightarrow$ Updates $\rightarrow$ Anonymous Crash Reporting** ([`SettingsUpdatesScreen.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/settings/SettingsUpdatesScreen.kt)).
+- **User Opt-Out**: Log ingestion and remote transmission can be fully turned off at any time under **Settings $\rightarrow$ Updates $\rightarrow$ Anonymous Error & Crash Reporting** ([`SettingsUpdatesScreen.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/settings/SettingsUpdatesScreen.kt)).
 
 ---
 
@@ -349,8 +348,8 @@ For full transparency, developers and users can inspect live, real-time diagnost
     `com.lagradost.cloudstream3.stable`
 - **Dynamic Authority & In-App Update Alignment**: `FileProvider` (`${applicationId}.provider`), intent filters, `downloadedplayer` task affinity (`${applicationId}.downloadedplayer`), and in-app update identity gates in [`InAppUpdater.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/InAppUpdater.kt) (`PRERELEASE_PACKAGE_NAME = "com.lagradost.cloudstream3.beta"`) automatically align to the respective application ID.
 
-### 13.2 Launcher Identity & App Name: `CSB`
-- **Unconditional Launcher Label**: `manifestPlaceholders["appLabel"] = "CSB"` directly inlines the string `"CSB"` into `<application android:label="${appLabel}">` and launcher `<activity android:label="${appLabel}">` in [`AndroidManifest.xml`](app/src/main/AndroidManifest.xml), guaranteeing that the launcher and system app list unconditionally display **`CSB`** on all devices across all system locales.
+### 13.2 Launcher Identity & App Name: `CSB` (Pre-release) / `CloudStream` (Stable)
+- **Flavor-Scoped Launcher Label**: In [`app/build.gradle.kts`](app/build.gradle.kts), `prerelease` sets `manifestPlaceholders["appLabel"] = "CSB"` and `manifestPlaceholders["playWithAppLabel"] = "Play with CSB"` for `<application android:label="${appLabel}">` and launcher `<activity android:label="${appLabel}">` in [`AndroidManifest.xml`](app/src/main/AndroidManifest.xml), while `stable` keeps `@string/app_name` (`CloudStream`).
 - **Resource Definition**: [`app/src/prerelease/res/values/strings.xml`](app/src/prerelease/res/values/strings.xml) defines `<string name="app_name">CSB</string>` and `<string name="play_with_app_name">Play with CSB</string>`, providing visual differentiation on launcher icons, TV home channels, and system share sheets.
 
 ---
@@ -362,12 +361,11 @@ For full transparency, developers and users can inspect live, real-time diagnost
 - **UINT8 Raw Byte Pipeline**: The INT8 model accepts raw UINT8 pixel bytes (`[1, 224, 224, 3]`, 150,528 bytes), completely eliminating 150,528 float conversions per frame and reducing buffer memory by 75%.
 - **Zero-Allocation Scratch Structures**: Direct native `ByteBuffer` and `RGB_565` scratch canvas eliminate garbage collection overhead during rapid browsing.
 - **Hardware-Adaptive Worker Concurrency**:
-  - **High-End Tier**: 3–4 parallel inference sessions with thread priorities set to default.
-  - **Mid-Range Tier**: 2 parallel sessions with 48-item bounded queue.
-  - **Low-End Tier**: 1 session with 16-item bounded queue.
-- **Critical Memory Pressure & Ultra-Potato Fallback**:
-  - On ultra-potato devices (<= 1024MB RAM, Android Go, or legacy Linux kernel), TFLite model execution is completely bypassed.
-  - Falls back to an ultra-fast zero-allocation skin chrominance heuristic ([`classifyPotatoFastScore`](app/src/main/java/com/lagradost/cloudstream3/domain/engine/OnDeviceNsfwClassifier.kt)) using a tiny 48x48 RGB_565 scratch canvas (< 10 KB RAM, 0 MB native RAM) running in < 0.05ms, guaranteeing 0% LMK crash risk.
+  - **High-End Tier (`HIGH`)**: `3–4` parallel inference sessions (`preloaderConcurrency = 20`), `2–4` interpreter threads, bounded `LifoBlockingDeque` queue (`128`).
+  - **Mid-Range Tier (`MID`)**: `2–3` parallel sessions (`preloaderConcurrency = 12`), `2` interpreter threads, bounded queue (`96`).
+  - **Low-End Tier (`LOW`)**: `1` dedicated session (`preloaderConcurrency = 3` with `2` threads + ARM NEON XNNPACK when headroom >= 140 MB avail RAM / 16 MB heap / 4 cores; throttled to `1` single-threaded non-XNNPACK worker with `25ms` yield under tight memory), bounded queue (`64`).
+- **Critical Memory Pressure Fallback**:
+  - Under critical memory pressure (`lowMemory`, `< 25 MB` avail physical RAM, or `< 8 MB` JVM remaining heap), falls back dynamically to the fast zero-native skin chrominance heuristic ([`classifyPotatoFastScore`](app/src/main/java/com/lagradost/cloudstream3/domain/engine/OnDeviceNsfwClassifier.kt)) using a `48x48` `RGB_565` scratch canvas (< 10 KB RAM, 0 MB native RAM).
 - **Two-Tier Persistent Score Cache**:
   - 5,000-item in-memory `LruCache` backed by binary disk serialization (`cs3_visual_scores.bin`), delivering instantaneous (< 0.001ms) O(1) evaluation on recurring visits.
 - **Native Rust FFI Bridge Integration**:
@@ -1098,3 +1096,13 @@ For full transparency, developers and users can inspect live, real-time diagnost
   - Moved download progress `AlertDialog` view instantiation (`LinearLayout`, `ProgressBar`, `TextView`) strictly onto `runOnUiThread` in `InAppUpdater.downloadUpdate` to eliminate `@WorkerThread` / UI-thread constraint violations.
 - **Broadcast Flags, RecyclerView Sizing, Data Extraction Rules & Library ABI ([`PackageInstaller.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/PackageInstaller.kt), [`DisplayTopologyManager.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/display/DisplayTopologyManager.kt), [`HomeParentItemAdapterPreview.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/home/HomeParentItemAdapterPreview.kt), [`data_extraction_rules.xml`](app/src/main/res/xml/data_extraction_rules.xml), [`AndroidManifest.xml`](app/src/main/AndroidManifest.xml), [`library.api`](library/api/jvm/library.api))**:
   - Standardized dynamic broadcast receiver registration on `ContextCompat.registerReceiver` (`RECEIVER_NOT_EXPORTED` in `ApkInstaller`, `RECEIVER_EXPORTED` for sticky HDMI broadcasts in `DisplayTopologyManager`), removed invalid `setHasFixedSize(true)` calls on `wrap_content` preview RecyclerViews, specified valid exclusion `domain` attributes in `data_extraction_rules.xml`, cleaned orphaned `edit_profile_image_*` translations across 13 locales, annotated the legacy Compose `PreviewActivity` manifest strip, and synced both `library/api/jvm/library.api` and `library/api/android/library.api` (`checkKotlinAbi`) with the intentional native bridge, JSON DoS, telemetry, `SubtitleHelper`, and Android KMP target signatures.
+
+### 16.60 Production Resource-Leak Closures, Dead-Asset Cleanup & Docs Alignment
+- **Live DoH Switching & Client Teardown ([`RequestsHelper.kt`](app/src/main/java/com/lagradost/cloudstream3/network/RequestsHelper.kt), [`ImageModuleCoil.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/ImageModuleCoil.kt), [`CloudflareKiller.kt`](app/src/main/java/com/lagradost/cloudstream3/network/CloudflareKiller.kt), [`DdosGuardKiller.kt`](app/src/main/java/com/lagradost/cloudstream3/network/DdosGuardKiller.kt))**:
+  - Added a single shared `Cache` instance (`getOrCreateSharedHttpCache`) and evicted/shut down replaced `OkHttpClient` connection pools and dispatchers in `Requests.initClient` so switching DNS presets in Settings never leaks thread pools or opens duplicate `DiskLruCache` journals on `http_cache`.
+  - Updated `ImageModuleCoil.buildImageLoader` to resolve `getImageHttpClient(context)` lazily per call and shut down `dispatcher.executorService` in `resetImageClient()`, and updated `CloudflareKiller`/`DdosGuardKiller` bypass clients to delegate dynamically to `app.baseClient.dns`, ensuring manual DoH switches apply immediately across images and anti-bot challenge solvers without restart.
+- **WebView, PiP Receiver, Installer & ClassLoader Hardening ([`WebViewResolver.android.kt`](library/src/androidMain/kotlin/com/lagradost/cloudstream3/network/WebViewResolver.android.kt), [`PlayerView.kt`](app/src/main/java/com/lagradost/cloudstream3/ui/player/PlayerView.kt), [`PackageInstaller.kt`](app/src/main/java/com/lagradost/cloudstream3/utils/PackageInstaller.kt), [`PackageInstallerService.kt`](app/src/main/java/com/lagradost/cloudstream3/services/PackageInstallerService.kt), [`ShieldedClassLoader.kt`](app/src/main/java/com/lagradost/cloudstream3/plugins/ShieldedClassLoader.kt))**:
+  - Wrapped `WebViewResolver.resolveUsingWebView` polling in `try ... finally { destroyWebView() }` with `@Volatile` teardown state so cancelled coroutines never leak active WebViews, and switched `getWebViewUserAgent` to `WebSettings.getDefaultUserAgent(ctx)` with a `finally`-destroyed fallback to prevent orphan `WebView` allocations.
+  - Added `unregisterPipReceiver` to `PlayerView.release()` (and before re-registering), ensured `ApkInstaller.installApk` closes `inputStream` via `.use` without emitting `-1` EOF bytes, unregistered prior `ApkInstaller` instances before re-instantiation in `PackageInstallerService`, removed unused local variables, and corrected the `ShieldedClassLoader` blocklist entry to `com.lagradost.cloudstream3.ui.coordinators.AppUpdateCoordinator`.
+- **Dead File/Resource Pruning & Documentation Audit ([`README.md`](README.md), [`attrs.xml`](app/src/main/res/values/attrs.xml), [`styles.xml`](app/src/main/res/values/styles.xml))**:
+  - Removed obsolete agent plan/report documents (`FINAL_REPORT.md` and `superpowers/` planning drafts under `docs/`) and 13 zero-reference orphaned drawable XMLs plus the unused `account_unselected_stroke` theme attribute, and synchronized [`README.md`](README.md) and [`FORK_CHANGES.md`](FORK_CHANGES.md) with actual `HEAD` budgets, DoH tiers, NSFW classifier thresholds/concurrency, and release artifacts.

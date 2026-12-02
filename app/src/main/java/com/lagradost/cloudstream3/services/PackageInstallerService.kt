@@ -64,8 +64,6 @@ class PackageInstallerService : Service() {
     private suspend fun downloadUpdate(url: String, expectedSha256: String? = null): Boolean {
         try {
             Log.d("PackageInstallerService", "Downloading update: $url")
-            val appUpdateName = "CloudStream"
-            val appUpdateSuffix = "apk"
 
             // Request ephemeral challenge from UpdateSecurityGate
             UpdateSecurityGate.requestUpdateChallenge()
@@ -138,6 +136,7 @@ class PackageInstallerService : Service() {
                 // Register pending install so that if install permission is needed, onResume can resume
                 InAppUpdater.setPendingInstall(this@PackageInstallerService, stagedFile, expectedSha256)
 
+                installer?.unregisterInstallActionReceiver()
                 installer = ApkInstaller(this@PackageInstallerService)
                 val installSuccessful = UpdateSecurityGate.executeInstallation(
                     this@PackageInstallerService,

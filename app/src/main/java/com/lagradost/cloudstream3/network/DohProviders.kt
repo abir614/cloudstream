@@ -167,7 +167,7 @@ private val dnsRaceThreadCounter = AtomicInteger(0)
 
 /**
  * Bounded shared daemon executor for dual-thread primary DoH lookups on MID/HIGH devices.
- * Capped at 8 short-lived daemon threads (30s keep-alive) to bound tail latency without leaking.
+ * Capped at 24 short-lived daemon threads (30s keep-alive) to bound tail latency without leaking.
  */
 private val dnsRaceExecutor: ThreadPoolExecutor by lazy {
     ThreadPoolExecutor(

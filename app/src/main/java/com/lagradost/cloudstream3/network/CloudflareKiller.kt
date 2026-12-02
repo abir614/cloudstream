@@ -40,9 +40,10 @@ class CloudflareKiller : Interceptor {
 
     val savedCookies: MutableMap<String, Map<String, String>> = ConcurrentHashMap()
 
-    // Dedicated Dispatcher sharing app.baseClient's pool/DNS so challenge retries never deadlock maxRequestsPerHost
+    // Dedicated Dispatcher sharing app.baseClient's pool while forwarding DNS dynamically so DoH changes apply live
     private val bypassClient by lazy {
         app.baseClient.newBuilder()
+            .dns(okhttp3.Dns { hostname -> app.baseClient.dns.lookup(hostname) })
             .dispatcher(okhttp3.Dispatcher().apply {
                 maxRequests = 32
                 maxRequestsPerHost = 16

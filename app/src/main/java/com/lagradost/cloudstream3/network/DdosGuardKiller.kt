@@ -23,9 +23,10 @@ class DdosGuardKiller(private val alwaysBypass: Boolean) : Interceptor {
     @Volatile
     private var ddosBypassPath: String? = null
 
-    // Dedicated Dispatcher sharing app.baseClient's pool/DNS so bypass calls never deadlock maxRequestsPerHost
+    // Dedicated Dispatcher sharing app.baseClient's pool while forwarding DNS dynamically so DoH changes apply live
     private val bypassClient by lazy {
         app.baseClient.newBuilder()
+            .dns(okhttp3.Dns { hostname -> app.baseClient.dns.lookup(hostname) })
             .dispatcher(Dispatcher().apply {
                 maxRequests = 32
                 maxRequestsPerHost = 16

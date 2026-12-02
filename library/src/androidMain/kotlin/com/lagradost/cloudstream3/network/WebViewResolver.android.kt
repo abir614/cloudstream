@@ -52,10 +52,21 @@ actual class WebViewResolver actual constructor(
         @JvmName("getWebViewUserAgent1")
         fun getWebViewUserAgent(): String? {
             return webViewUserAgent ?: (getContext() as? Context)?.let { ctx ->
-                runBlocking {
-                    mainWork {
-                        WebView(ctx).settings.userAgentString.also { userAgent ->
-                            webViewUserAgent = userAgent
+                try {
+                    WebSettings.getDefaultUserAgent(ctx).also { userAgent ->
+                        webViewUserAgent = userAgent
+                    }
+                } catch (_: Throwable) {
+                    runBlocking {
+                        mainWork {
+                            val tempWebView = WebView(ctx)
+                            try {
+                                tempWebView.settings.userAgentString.also { userAgent ->
+                                    webViewUserAgent = userAgent
+                                }
+                            } finally {
+                                tempWebView.destroy()
+                            }
                         }
                     }
                 }
@@ -107,19 +118,21 @@ actual class WebViewResolver actual constructor(
         Log.i(TAG, "Initial web-view request: $url")
         var webView: WebView? = null
         // Extra assurance it exits as it should.
-        var shouldExit = false
+        val shouldExit = java.util.concurrent.atomic.AtomicBoolean(false)
 
         fun destroyWebView() {
+            shouldExit.set(true)
             main {
-                webView?.stopLoading()
-                webView?.destroy()
+                val current = webView
                 webView = null
-                shouldExit = true
-                Log.i(TAG, "Destroyed webview")
+                current?.stopLoading()
+                current?.removeAllViews()
+                current?.destroy()
+                if (current != null) Log.i(TAG, "Destroyed webview")
             }
         }
 
-        var fixedRequest: Request? = null
+        val fixedRequest = java.util.concurrent.atomic.AtomicReference<Request?>(null)
         val extraRequestList = atomicListOf<Request>()
 
         main {
@@ -159,9 +172,11 @@ actual class WebViewResolver actual constructor(
                         }
 
                         if (interceptUrl.containsMatchIn(webViewUrl)) {
-                            fixedRequest = request.toRequest()?.also {
-                                requestCallBack(it)
-                            }
+                            fixedRequest.set(
+                                request.toRequest()?.also {
+                                    requestCallBack(it)
+                                }
+                            )
                             Log.i(TAG, "Web-view request finished: $webViewUrl")
                             destroyWebView()
                             return@runBlocking null
@@ -274,16 +289,19 @@ actual class WebViewResolver actual constructor(
 
         val delayTime = 100L
 
-        // A bit sloppy, but couldn't find a better way
-        while (loop < totalTime / delayTime && !shouldExit) {
-            if (fixedRequest != null) return fixedRequest to extraRequestList
-            delay(delayTime)
-            loop += 1
-        }
+        try {
+            // A bit sloppy, but couldn't find a better way
+            while (loop < totalTime / delayTime && !shouldExit.get()) {
+                fixedRequest.get()?.let { return it to extraRequestList }
+                delay(delayTime)
+                loop += 1
+            }
 
-        Log.i(TAG, "Web-view timeout after ${totalTime / 1000}s")
-        destroyWebView()
-        return fixedRequest to extraRequestList
+            Log.i(TAG, "Web-view timeout after ${totalTime / 1000}s")
+        } finally {
+            destroyWebView()
+        }
+        return fixedRequest.get() to extraRequestList
     }
 }
 

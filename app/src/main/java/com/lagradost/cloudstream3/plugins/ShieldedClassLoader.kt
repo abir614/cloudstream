@@ -44,7 +44,7 @@ class ShieldedClassLoader(
             "com.lagradost.cloudstream3.services.PackageInstallerService",
             "com.lagradost.cloudstream3.utils.ApkInstaller",
             "com.lagradost.cloudstream3.utils.PackageInstaller",
-            "com.lagradost.cloudstream3.ui.AppUpdateCoordinator",
+            "com.lagradost.cloudstream3.ui.coordinators.AppUpdateCoordinator",
             "com.lagradost.cloudstream3.domain.usecase.AppUpdateUseCase",
             "com.lagradost.cloudstream3.utils.BackupUtils",
             "com.lagradost.cloudstream3.utils.BiometricAuthenticator",

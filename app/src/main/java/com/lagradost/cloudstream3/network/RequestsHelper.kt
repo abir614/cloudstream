@@ -33,6 +33,18 @@ import java.util.zip.Inflater
 @Volatile
 private var defaultClientInitialized = false
 
+@Volatile
+private var sharedHttpCache: Cache? = null
+
+private fun getOrCreateSharedHttpCache(context: Context, maxSize: Long): Cache {
+    return sharedHttpCache ?: synchronized(Requests::class.java) {
+        sharedHttpCache ?: Cache(
+            directory = File(context.cacheDir, "http_cache"),
+            maxSize = maxSize
+        ).also { sharedHttpCache = it }
+    }
+}
+
 fun Requests.ensureClientInitialized(context: Context) {
     if (!defaultClientInitialized) {
         synchronized(this) {
@@ -51,18 +63,37 @@ fun Requests.initClient(context: Context) {
 /** Only use ignoreSSL if you know what you are doing. Shares connection pool and dispatcher via newBuilder(). */
 fun Requests.initClient(context: Context, ignoreSSL: Boolean = false) {
     val appCtx = context.applicationContext ?: context
-    this.baseClient = if (ignoreSSL) {
+    val previousClient: OkHttpClient?
+    val newClient: OkHttpClient
+
+    synchronized(this) {
+        previousClient = if (!ignoreSSL && defaultClientInitialized) {
+            safe { this.baseClient }
+        } else null
+
+        newClient = if (ignoreSSL) {
+            try {
+                com.lagradost.cloudstream3.app.baseClient.newBuilder().apply {
+                    ignoreAllSSLErrors()
+                }.build()
+            } catch (_: Throwable) {
+                buildDefaultClient(appCtx, true)
+            }
+        } else {
+            buildDefaultClient(appCtx, false).also {
+                defaultClientInitialized = true
+            }
+        }
+        this.baseClient = newClient
+    }
+
+    if (previousClient != null && previousClient !== newClient) {
         try {
-            com.lagradost.cloudstream3.app.baseClient.newBuilder().apply {
-                ignoreAllSSLErrors()
-            }.build()
-        } catch (_: Throwable) {
-            buildDefaultClient(appCtx, true)
-        }
-    } else {
-        buildDefaultClient(appCtx, false).also {
-            defaultClientInitialized = true
-        }
+            previousClient.connectionPool.evictAll()
+        } catch (_: Throwable) {}
+        try {
+            previousClient.dispatcher.executorService.shutdown()
+        } catch (_: Throwable) {}
     }
 }
 
@@ -113,10 +144,7 @@ fun buildDefaultClient(context: Context, ignoreSSL: Boolean = false): OkHttpClie
         .cache(
             // Note that you need to add a ResponseInterceptor to make this 100% active.
             // The server response dictates if and when stuff should be cached.
-            Cache(
-                directory = File(context.cacheDir, "http_cache"),
-                maxSize = netConfig.diskCacheMaxBytes
-            )
+            getOrCreateSharedHttpCache(context, netConfig.diskCacheMaxBytes)
         ).apply {
             when (dns) {
                 0 -> dns(SafeDns(Dns.SYSTEM))
