@@ -179,18 +179,33 @@ jobs:
           cache-read-only: false
 
       - name: Ensure library binary compatibility
-        run: ./gradlew library:checkKotlinAbi
+        run: |
+          set -o pipefail
+          ./gradlew library:checkKotlinAbi --stacktrace 2>&1 | tee /tmp/abi-check.log
 
       - name: Capture ABI Diff on Failure
         if: failure()
         run: |
           ./gradlew library:updateKotlinAbi
           python3 - <<'PY'
-          import subprocess, os
+          import subprocess, os, glob
+
+          log_lines = open("/tmp/abi-check.log", encoding="utf-8", errors="replace").read().splitlines() if os.path.exists("/tmp/abi-check.log") else []
+          fail_tail = [l.strip() for l in log_lines if l.strip()][-40:]
+          for i in range(0, len(fail_tail), 10):
+              print("::error::ABI_LOG " + " | ".join(fail_tail[i:i+10])[:3500])
+
+          files = sorted(glob.glob("library/api/**/*", recursive=True))
+          files_info = [f"{p}:{os.path.getsize(p)}" for p in files if os.path.isfile(p)]
+          status = subprocess.check_output(["git", "status", "--short", "--", "library/api/"], text=True, errors="replace").strip()
+          print(f"::warning::ABI_FILES files={files_info} git_status={status!r}")
+
           diff = subprocess.check_output(["git", "diff", "-U2", "--", "library/api/"], text=True, errors="replace")
           summary = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary:
               with open(summary, "a", encoding="utf-8") as f:
+                  f.write("## Library ABI Failure Log\n```\n" + "\n".join(fail_tail) + "\n```\n")
+                  f.write(f"## Files\n`{files_info}`\ngit status:\n```\n{status}\n```\n")
                   f.write("## Library ABI Diff\n```diff\n" + diff[:60000] + "\n```\n")
           added, removed, hunks = [], [], []
           cur_hunk = ""
@@ -203,10 +218,6 @@ jobs:
               elif line.startswith("-") and not line.startswith("---"):
                   removed.append(f"{cur_hunk} {line}")
           print(f"::warning::ABI_SUMMARY added={len(added)} removed={len(removed)} hunks={len(hunks)}")
-          for i in range(0, min(len(removed), 60), 10):
-              print("::warning::ABI_REMOVED " + " | ".join(removed[i:i+10])[:3500])
-          for i in range(0, min(len(added), 40), 10):
-              print("::warning::ABI_ADDED " + " | ".join(added[i:i+10])[:3500])
           PY
 
       - name: Upload regenerated ABI files on failure
