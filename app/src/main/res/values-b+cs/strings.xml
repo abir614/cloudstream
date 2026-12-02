@@ -783,8 +783,5 @@
     <string name="compressor_makeup_label">Zvýšení zisku: +%d dB</string>
     <string name="compressor_threshold_hint">Zvuky hlasitější než %d dB budou ztlumeny</string>
     <string name="compressor_makeup_hint">Zvýší celkovou hlasitost o +%d dB</string>
-    <string name="edit_profile_image_url">Adresa</string>
-    <string name="edit_profile_image_picker">Výběr obrázků</string>
-    <string name="edit_profile_image_default">Výchozí obrázky</string>
     <string name="installed_plugins">Nainstalované doplňky</string>
 </resources>

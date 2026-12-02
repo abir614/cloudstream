@@ -101,6 +101,7 @@
 
         <activity
             android:name="org.jetbrains.androidx.compose.ui.tooling.PreviewActivity"
+            tools:ignore="MissingClass"
             tools:node="remove" />
 
         <activity

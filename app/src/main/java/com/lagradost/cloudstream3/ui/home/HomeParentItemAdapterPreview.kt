@@ -475,13 +475,11 @@ class HomeParentItemAdapterPreview(
             val disableAnim = com.lagradost.cloudstream3.utils.DeviceProfile.isLowEnd(itemView.context) || isLayout(TV)
             previewViewpager.adapter = previewAdapter
             resumeRecyclerView.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
-            resumeRecyclerView.setHasFixedSize(true)
             resumeRecyclerView.enableFocusDrawingOrder()
             resumeRecyclerView.setItemViewCacheSize(cacheSize)
             if (disableAnim) resumeRecyclerView.itemAnimator = null
             resumeRecyclerView.adapter = resumeAdapter
             bookmarkRecyclerView.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
-            bookmarkRecyclerView.setHasFixedSize(true)
             bookmarkRecyclerView.enableFocusDrawingOrder()
             bookmarkRecyclerView.setItemViewCacheSize(cacheSize)
             if (disableAnim) bookmarkRecyclerView.itemAnimator = null

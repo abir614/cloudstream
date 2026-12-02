@@ -666,32 +666,37 @@ object InAppUpdater {
                 .setSmallIcon(R.drawable.rdload)
                 .setContentIntent(pendingIntent)
 
-            // Setup in-app progress dialog
-            val padding = (16 * resources.displayMetrics.density).toInt()
-            val layout = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(padding, padding / 2, padding, padding / 2)
-            }
-            val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100
-                isIndeterminate = false
-                progress = 0
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    setMargins(0, padding / 2, 0, padding / 2)
-                }
-            }
-            val progressText = TextView(this).apply {
-                text = getString(R.string.update_notification_downloading)
-                gravity = Gravity.END
-            }
-            layout.addView(progressBar)
-            layout.addView(progressText)
+            // Setup in-app progress dialog on the UI thread (serial Main Looper guarantees dialog init precedes updates)
+            var progressBar: ProgressBar? = null
+            var progressText: TextView? = null
 
             runOnUiThread {
                 try {
+                    val padding = (16 * resources.displayMetrics.density).toInt()
+                    val layout = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(padding, padding / 2, padding, padding / 2)
+                    }
+                    val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                        max = 100
+                        isIndeterminate = false
+                        progress = 0
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            setMargins(0, padding / 2, 0, padding / 2)
+                        }
+                    }
+                    val text = TextView(this).apply {
+                        setText(R.string.update_notification_downloading)
+                        gravity = Gravity.END
+                    }
+                    layout.addView(bar)
+                    layout.addView(text)
+                    progressBar = bar
+                    progressText = text
+
                     progressDialog = AlertDialog.Builder(this, R.style.AlertDialogCustom)
                         .setTitle(R.string.update_notification_downloading)
                         .setView(layout)
@@ -757,12 +762,12 @@ object InAppUpdater {
                                         try {
                                             if (progressDialog?.isShowing == true) {
                                                 if (totalBytes > 0) {
-                                                    progressBar.isIndeterminate = false
-                                                    progressBar.progress = percent
+                                                    progressBar?.isIndeterminate = false
+                                                    progressBar?.progress = percent
                                                 } else {
-                                                    progressBar.isIndeterminate = true
+                                                    progressBar?.isIndeterminate = true
                                                 }
-                                                progressText.text = progressStr
+                                                progressText?.text = progressStr
                                             }
                                         } catch (_: Throwable) {}
                                     }

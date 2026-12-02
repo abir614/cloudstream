@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Display
+import androidx.core.content.ContextCompat
 import com.lagradost.cloudstream3.mvvm.logError
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -169,20 +170,14 @@ object DisplayTopologyManager {
 
         try {
             val filter = IntentFilter(ACTION_HDMI_PLUGGED)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val stickyIntent = application.registerReceiver(
-                    hdmiBroadcastReceiver,
-                    filter,
-                    Context.RECEIVER_EXPORTED
-                )
-                stickyIntent?.let {
-                    isHdmiPluggedExtra = extractHdmiPluggedState(it)
-                }
-            } else {
-                val stickyIntent = application.registerReceiver(hdmiBroadcastReceiver, filter)
-                stickyIntent?.let {
-                    isHdmiPluggedExtra = extractHdmiPluggedState(it)
-                }
+            val stickyIntent = ContextCompat.registerReceiver(
+                application,
+                hdmiBroadcastReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            stickyIntent?.let {
+                isHdmiPluggedExtra = extractHdmiPluggedState(it)
             }
             isReceiverRegistered = true
         } catch (t: Throwable) {

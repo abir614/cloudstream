@@ -771,8 +771,5 @@
     <string name="compressor_makeup_label">Wzmocnienie kompensujące: +%d dB</string>
     <string name="compressor_threshold_hint">Dźwięki głośniejsze niż %d dB są ściszane</string>
     <string name="compressor_makeup_hint">Zwiększa ogólną głośność o +%d dB</string>
-    <string name="edit_profile_image_default">Domyślne obrazy</string>
-    <string name="edit_profile_image_url">Adres URL</string>
-    <string name="edit_profile_image_picker">Wybór obrazu</string>
     <string name="installed_plugins">Zainstalowane wtyczki</string>
 </resources>

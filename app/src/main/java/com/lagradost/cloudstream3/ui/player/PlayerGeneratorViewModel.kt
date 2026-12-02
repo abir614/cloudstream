@@ -306,8 +306,8 @@ class PlayerGeneratorViewModel : ViewModel() {
         if (BuildConfig.DEBUG) Log.d(TAG, "preLoadNextLinks started for nextIndex=$nextIndex, nextId=$nextId")
         preloadJob?.cancel()
 
-        val preloadedLinks = ConcurrentHashMap.newKeySet<VideoLink>()
-        val preloadedSubs = ConcurrentHashMap.newKeySet<SubtitleData>()
+        val preloadedLinks = java.util.Collections.newSetFromMap(ConcurrentHashMap<VideoLink, Boolean>())
+        val preloadedSubs = java.util.Collections.newSetFromMap(ConcurrentHashMap<SubtitleData, Boolean>())
 
         preloadJob = viewModelScope.launch(Dispatchers.IO) {
             val genState = generator?.let { gen ->

@@ -523,7 +523,7 @@ class HomeViewModel : ViewModel() {
                     .filter { !it.posterUrl.isNullOrBlank() }
                     .map { PosterPreloadTarget(it.name, it.url, it.posterUrl!!, it.posterHeaders) }
 
-                val nsfwUrlsToRemove = ConcurrentHashMap.newKeySet<String>()
+                val nsfwUrlsToRemove = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
                 // 1. Instant metadata & persistent score evaluation (0ms, zero bitmap allocation):
                 val allTargets = (bannerItems + allRailItems).distinctBy { it.posterUrl }

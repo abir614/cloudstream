@@ -71,24 +71,32 @@ jobs:
           set -o pipefail
           ./gradlew check -x lint --continue 2>&1 | tee /tmp/gradle-test.log
 
-      - name: Summarize Test, Lint & Build Failures
-        if: failure()
+      - name: Summarize Test, Lint & Build Status
+        if: ${{ !cancelled() }}
         run: |
           python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET, os, re
+          import glob, xml.etree.ElementTree as ET, os
 
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          md = ["## CI Failure Diagnostics\n"]
+          failed_steps = [
+              name for name, outcome in [
+                  ("assemble", "${{ steps.assemble.outcome }}"),
+                  ("lint", "${{ steps.lint.outcome }}"),
+                  ("unit_tests", "${{ steps.unit_tests.outcome }}"),
+              ] if outcome == "failure"
+          ]
+          md = ["## CI Test & Lint Diagnostics\n"]
           diag_lines = []
 
-          for log_name, path in [("assemble", "/tmp/gradle-assemble.log"), ("lint", "/tmp/gradle-lint.log"), ("test", "/tmp/gradle-test.log")]:
-              if os.path.exists(path):
-                  txt = open(path, encoding="utf-8", errors="replace").read().splitlines()
-                  hits = [l.strip() for l in txt if l.startswith(("> Task ", "e: ", "FAILURE:", "Execution failed", "* What went wrong")) or "FAILED" in l or "Compilation error" in l]
-                  if hits:
-                      md.append(f"### Gradle {log_name} diagnostics\n```\n" + "\n".join(hits[-40:]) + "\n```\n")
-                      for h in hits[-15:]:
-                          diag_lines.append(f"[{log_name}] {h[:180]}")
+          if failed_steps:
+              for log_name, path in [("assemble", "/tmp/gradle-assemble.log"), ("lint", "/tmp/gradle-lint.log"), ("test", "/tmp/gradle-test.log")]:
+                  if os.path.exists(path):
+                      txt = open(path, encoding="utf-8", errors="replace").read().splitlines()
+                      hits = [l.strip() for l in txt if l.startswith(("> Task ", "e: ", "FAILURE:", "Execution failed", "* What went wrong")) or "FAILED" in l or "Compilation error" in l]
+                      if hits:
+                          md.append(f"### Gradle {log_name} diagnostics\n```\n" + "\n".join(hits[-40:]) + "\n```\n")
+                          for h in hits[-15:]:
+                              diag_lines.append(f"[{log_name}] {h[:180]}")
 
           lint_errs = []
           for p in sorted(glob.glob("**/build/reports/lint-results*.xml", recursive=True)):
@@ -107,10 +115,12 @@ jobs:
               diag_lines.extend(lint_errs[:40])
 
           test_errs = []
+          test_total = 0
           for p in sorted(glob.glob("**/build/test-results/**/*.xml", recursive=True)):
               try:
                   root = ET.parse(p).getroot()
                   for tc in root.findall("testcase"):
+                      test_total += 1
                       for tag in ("failure", "error"):
                           el = tc.find(tag)
                           if el is not None:
@@ -122,12 +132,13 @@ jobs:
               md.append("### Failed Unit Tests\n" + "\n".join(f"- `{e}`" for e in test_errs[:80]) + "\n")
               diag_lines.extend(test_errs[:40])
 
-          # Pack into <= 8 ::error:: annotations so all diagnostics stay visible without annotation-cap loss
+          print(f"::notice::CI_METRICS tests_executed={test_total} test_failures={len(test_errs)} lint_errors={len(lint_errs)}")
           for i in range(0, min(len(diag_lines), 80), 10):
               chunk = " | ".join(diag_lines[i:i+10])
               print(f"::error::{chunk[:3500]}")
 
           if summary_path:
+              md.append(f"- Executed unit test cases: `{test_total}`\n- Test failures: `{len(test_errs)}`\n- Android Lint errors: `{len(lint_errs)}`\n")
               with open(summary_path, "a", encoding="utf-8") as f:
                   f.write("\n".join(md) + "\n")
           PY

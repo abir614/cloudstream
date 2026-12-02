@@ -10,6 +10,7 @@ import android.content.IntentSender
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.services.PackageInstallerService
 import java.io.InputStream
@@ -175,15 +176,12 @@ class ApkInstaller(private val service: PackageInstallerService) {
             }
             Log.d(TAG, "Registering install action event receiver")
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    service.registerReceiver(
-                        installActionReceiver,
-                        intentFilter,
-                        Context.RECEIVER_NOT_EXPORTED
-                    )
-                } else {
-                    service.registerReceiver(installActionReceiver, intentFilter)
-                }
+                ContextCompat.registerReceiver(
+                    service,
+                    installActionReceiver,
+                    intentFilter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
             } catch (e: Exception) {
                 isReceiverRegistered.set(false)
                 logError(e)

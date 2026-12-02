@@ -759,8 +759,5 @@
     <string name="compressor_threshold_hint">%d dB보다 큰 소리를 줄입니다</string>
     <string name="compressor_makeup_hint">전체 음량을 %d dB 키웁니다</string>
     <string name="compressor_on">켬</string>
-    <string name="edit_profile_image_url">URL</string>
-    <string name="edit_profile_image_picker">이미지 선택기</string>
-    <string name="edit_profile_image_default">기본 이미지</string>
     <string name="installed_plugins">설치한 플러그인</string>
 </resources>

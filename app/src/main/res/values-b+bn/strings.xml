@@ -728,9 +728,6 @@
     <string name="speedup_title">চাপ দিয়ে গতি বাড়ানো</string>
     <string name="speedup_summary">২ গুণ গতি পেতে চেপে ধরে রাখুন</string>
     <string name="edit_profile_image_title">প্রোফাইল ছবি সম্পাদনা করুন</string>
-    <string name="edit_profile_image_url">Url</string>
-    <string name="edit_profile_image_picker">ছবি নির্বাচক</string>
-    <string name="edit_profile_image_default">ডিফল্ট ছবিসমূহ</string>
     <string name="edit_profile_image_hint">প্রোফাইল ছবির URL লিখুন</string>
     <string name="edit_profile_image_error_empty">কোনো URL পাওয়া যায়নি</string>
     <string name="edit_profile_image_error_invalid">অবৈধ URL বা ছবি</string>

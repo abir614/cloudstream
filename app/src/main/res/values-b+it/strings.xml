@@ -787,8 +787,5 @@
     <string name="compressor_makeup_label">Guadagno compensazione: +%d dB</string>
     <string name="compressor_threshold_hint">I suoni più forti di %d dB vengono abbassati</string>
     <string name="compressor_makeup_hint">Aumenta il volume generale di +%d dB</string>
-    <string name="edit_profile_image_url">URL</string>
-    <string name="edit_profile_image_picker">Selettore immagini</string>
-    <string name="edit_profile_image_default">Immagini predefinite</string>
     <string name="installed_plugins">Plugin installati</string>
 </resources>

@@ -762,8 +762,5 @@
     <string name="compressor_threshold_hint">Zërat më të lartë se %d dB ulen</string>
     <string name="compressor_makeup_hint">Rrit volumin e përgjithshëm me +%d dB</string>
     <string name="background">Sfondi</string>
-    <string name="edit_profile_image_url">Url</string>
-    <string name="edit_profile_image_picker">Zgjidh imazhin</string>
-    <string name="edit_profile_image_default">Imazhet e parazgjedhura</string>
     <string name="installed_plugins">Shtesat e instaluara</string>
 </resources>

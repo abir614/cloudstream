@@ -768,8 +768,5 @@
     <string name="compressor_makeup_label">Компенсація підсилення: +%d дБ</string>
     <string name="compressor_threshold_hint">Звуки гучністю понад %d дБ приглушуються</string>
     <string name="compressor_makeup_hint">Збільшує загальну гучність на +%d дБ</string>
-    <string name="edit_profile_image_url">URL</string>
-    <string name="edit_profile_image_picker">Вибір зображення</string>
-    <string name="edit_profile_image_default">Типові зображення</string>
     <string name="installed_plugins">Встановлені плагіни</string>
 </resources>

@@ -765,7 +765,4 @@
     <string name="compressor_makeup_label">הגבר פיצוי: +%d dB</string>
     <string name="compressor_threshold_hint">צלילים חזקים מ־%d dB מוחלשים</string>
     <string name="compressor_makeup_hint">מגביר את עוצמת הקול הכוללת ב־%d dB</string>
-    <string name="edit_profile_image_url">כתובת URL</string>
-    <string name="edit_profile_image_picker">בורר תמונות</string>
-    <string name="edit_profile_image_default">תמונות ברירת מחדל</string>
 </resources>

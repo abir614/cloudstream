@@ -66,8 +66,8 @@ class RepoLinkGenerator(
 
         // These act as a general filter to prevent duplication of links or names
         // Avoid any possible ConcurrentModificationException
-        val currentLinksUrls = ConcurrentHashMap.newKeySet<String>()
-        val currentSubsUrls = ConcurrentHashMap.newKeySet<String>()
+        val currentLinksUrls = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+        val currentSubsUrls = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
         // Use atomics as otherwise we get race conditions when incrementing, while rare it did actually happen!
         val lastCountedSuffix = ConcurrentHashMap<String, AtomicInteger>()
 

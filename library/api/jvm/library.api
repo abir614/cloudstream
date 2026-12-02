@@ -7994,6 +7994,7 @@ public final class com/lagradost/cloudstream3/mvvm/ArchComponentExtKt {
 	public static final fun debugWarning (Lkotlin/jvm/functions/Function0;)V
 	public static final fun debugWarning (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
 	public static final fun getAllMessages (Ljava/lang/Throwable;)Ljava/lang/String;
+	public static final fun getErrorReporter ()Lkotlin/jvm/functions/Function3;
 	public static final fun getStackTracePretty (Ljava/lang/Throwable;Z)Ljava/lang/String;
 	public static synthetic fun getStackTracePretty$default (Ljava/lang/Throwable;ZILjava/lang/Object;)Ljava/lang/String;
 	public static final fun launchSafe (Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lkotlinx/coroutines/CoroutineStart;Lkotlin/jvm/functions/Function2;)Lkotlinx/coroutines/Job;
@@ -8004,6 +8005,7 @@ public final class com/lagradost/cloudstream3/mvvm/ArchComponentExtKt {
 	public static final fun safeApiCall (Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun safeAsync (Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun safeFail (Ljava/lang/Throwable;)Lcom/lagradost/cloudstream3/mvvm/Resource;
+	public static final fun setErrorReporter (Lkotlin/jvm/functions/Function3;)V
 	public static final fun suspendSafeApiCall (Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun throwAbleToResource (Ljava/lang/Throwable;)Lcom/lagradost/cloudstream3/mvvm/Resource;
 }
@@ -8142,7 +8144,10 @@ public final class com/lagradost/cloudstream3/syncproviders/SyncIdName : java/la
 
 public final class com/lagradost/cloudstream3/utils/AppUtils {
 	public static final field INSTANCE Lcom/lagradost/cloudstream3/utils/AppUtils;
+	public static final field MAX_JSON_NESTING_DEPTH I
+	public static final field MAX_JSON_PAYLOAD_SIZE I
 	public final fun toJson (Ljava/lang/Object;)Ljava/lang/String;
+	public final fun validateJsonSafety (Ljava/lang/String;)V
 }
 
 public class com/lagradost/cloudstream3/utils/AtomicList : java/util/List, kotlin/jvm/internal/markers/KMappedMarker {
@@ -8807,17 +8812,18 @@ public final class com/lagradost/cloudstream3/utils/JsUnpacker {
 }
 
 public final class com/lagradost/cloudstream3/utils/JsUnpacker$Companion {
-	public final fun getC ()Ljava/util/List;
-	public final fun getZ ()Ljava/util/List;
-	public final fun load (Ljava/lang/String;)Ljava/lang/String;
+	public final fun getNativeUnpacker ()Lkotlin/jvm/functions/Function1;
+	public final fun setNativeUnpacker (Lkotlin/jvm/functions/Function1;)V
 }
 
 public final class com/lagradost/cloudstream3/utils/Levenshtein {
 	public static final field INSTANCE Lcom/lagradost/cloudstream3/utils/Levenshtein;
+	public final fun getNativeFuzzyRatioProvider ()Lkotlin/jvm/functions/Function2;
 	public final fun partialRatio (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)I
 	public static synthetic fun partialRatio$default (Lcom/lagradost/cloudstream3/utils/Levenshtein;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)I
 	public final fun ratio (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)I
 	public static synthetic fun ratio$default (Lcom/lagradost/cloudstream3/utils/Levenshtein;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)I
+	public final fun setNativeFuzzyRatioProvider (Lkotlin/jvm/functions/Function2;)V
 }
 
 public final class com/lagradost/cloudstream3/utils/M3u8Helper {
@@ -8854,10 +8860,12 @@ public final class com/lagradost/cloudstream3/utils/M3u8Helper2 {
 	public static synthetic fun generateM3u8$default (Lcom/lagradost/cloudstream3/utils/M3u8Helper2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/util/Map;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun getDecrypted ([B[B[BI)[B
 	public static synthetic fun getDecrypted$default (Lcom/lagradost/cloudstream3/utils/M3u8Helper2;[B[B[BIILjava/lang/Object;)[B
+	public final fun getNativeM3u8Parser ()Lkotlin/jvm/functions/Function2;
 	public final fun hslLazy (Lcom/lagradost/cloudstream3/utils/M3u8Helper$M3u8Stream;ZZILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun hslLazy$default (Lcom/lagradost/cloudstream3/utils/M3u8Helper2;Lcom/lagradost/cloudstream3/utils/M3u8Helper$M3u8Stream;ZZILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun m3u8Generation (Lcom/lagradost/cloudstream3/utils/M3u8Helper$M3u8Stream;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun m3u8Generation$default (Lcom/lagradost/cloudstream3/utils/M3u8Helper2;Lcom/lagradost/cloudstream3/utils/M3u8Helper$M3u8Stream;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun setNativeM3u8Parser (Lkotlin/jvm/functions/Function2;)V
 }
 
 public final class com/lagradost/cloudstream3/utils/M3u8Helper2$LazyHlsDownloadData {
@@ -8993,6 +9001,7 @@ public final class com/lagradost/cloudstream3/utils/SubtitleHelper {
 	public final fun getIndexMapLanguageName ()Ljava/util/Map;
 	public final fun getIndexMapNativeName ()Ljava/util/Map;
 	public final fun getIndexMapOpenSubtitles ()Ljava/util/Map;
+	public final fun getLanguageDataFromCode (Ljava/lang/String;)Lcom/lagradost/cloudstream3/utils/SubtitleHelper$LanguageMetadata;
 	public final fun getLanguages ()Ljava/util/List;
 	public final fun getNameNextToFlagEmoji (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 	public static synthetic fun getNameNextToFlagEmoji$default (Lcom/lagradost/cloudstream3/utils/SubtitleHelper;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;

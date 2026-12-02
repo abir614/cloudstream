@@ -774,8 +774,5 @@
     <string name="compressor_makeup_label">Bù Độ lợi: +%d dB</string>
     <string name="compressor_threshold_hint">Âm thanh lớn hơn %d dB sẽ bị chỉnh nhỏ lại</string>
     <string name="compressor_makeup_hint">Tăng tổng thể âm lượng +%d dB</string>
-    <string name="edit_profile_image_url">Url</string>
-    <string name="edit_profile_image_picker">Trình chọn ảnh</string>
-    <string name="edit_profile_image_default">Ảnh mặc định</string>
     <string name="installed_plugins">Tiện ích mở rộng đã cài đặt</string>
 </resources>
