@@ -75,7 +75,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET, os
+          import glob, xml.etree.ElementTree as ET, os, sys
 
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
           failed_steps = [
@@ -141,6 +141,8 @@ jobs:
               md.append(f"- Executed unit test cases: `{test_total}`\n- Test failures: `{len(test_errs)}`\n- Android Lint errors: `{len(lint_errs)}`\n")
               with open(summary_path, "a", encoding="utf-8") as f:
                   f.write("\n".join(md) + "\n")
+          if lint_errs or test_errs:
+              sys.exit(1)
           PY
 
       - name: Upload test and lint reports on failure
