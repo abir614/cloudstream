@@ -154,9 +154,7 @@ impl WasmSandbox {
 
         let instance = self
             .linker
-            .instantiate(&mut store, &module)
-            .map_err(|e| SandboxError::Instantiation(e.to_string()))?
-            .start(&mut store)
+            .instantiate_and_start(&mut store, &module)
             .map_err(|e| SandboxError::Instantiation(e.to_string()))?;
 
         // Optionally invoke "main" or "init" if present
