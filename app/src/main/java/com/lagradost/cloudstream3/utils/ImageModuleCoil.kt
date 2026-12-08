@@ -110,9 +110,8 @@ object ImageLoader {
         val dispatcher = Dispatcher().apply {
             when (tier) {
                 DeviceTier.LOW -> if (isPotato) {
-                    // Poster responses otherwise compete with rendering and classification on TV sticks.
-                    maxRequests = 8
-                    maxRequestsPerHost = 4
+                    maxRequests = 36
+                    maxRequestsPerHost = 16
                 } else {
                     maxRequests = 48
                     maxRequestsPerHost = 18
@@ -130,7 +129,7 @@ object ImageLoader {
 
         val connectionPool = ConnectionPool(
             maxIdleConnections = when (tier) {
-                DeviceTier.LOW -> if (isPotato) 4 else 16
+                DeviceTier.LOW -> if (isPotato) 10 else 16
                 DeviceTier.MID -> 24
                 DeviceTier.HIGH -> 48
             },
@@ -178,7 +177,7 @@ object ImageLoader {
         val isPotato = DeviceProfile.isUltraPotato(context)
         val config = DeviceProfile.getCoilConfig(context)
         val coilDispatcher = when {
-            isPotato -> Dispatchers.IO.limitedParallelism(2)
+            isPotato -> Dispatchers.IO.limitedParallelism(6)
             tier == DeviceTier.LOW -> Dispatchers.IO.limitedParallelism(8)
             else -> Dispatchers.IO.limitedParallelism(12)
         }

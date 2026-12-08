@@ -19,6 +19,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
@@ -1664,6 +1665,7 @@ object OnDeviceNsfwClassifier {
         animate: Boolean = false
     ) {
         if (score >= threshold) {
+            pendingTvPosters.remove(view)
             if (!appContext.isNsfwEnabled()) {
                 view.setImageDrawable(null)
                 view.setTag(R.id.coil_image_loaded_tag, null)
@@ -1683,7 +1685,52 @@ object OnDeviceNsfwClassifier {
         view.setTag(R.id.coil_image_filter_version_tag, NsfwFilterEngine.configVersion.value)
     }
 
+    // UI-thread only. Coalesce successive results for a recycled card and spread texture
+    // uploads across frames on TV sticks. Hiding and censoring remain immediate.
+    private val pendingTvPosters = LinkedHashMap<ImageView, () -> Unit>()
+    private var tvPosterFrameScheduled = false
+
+    private val publishTvPosterFrame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            val entries = pendingTvPosters.entries.iterator()
+            if (!entries.hasNext()) {
+                tvPosterFrameScheduled = false
+                return
+            }
+            val publish = entries.next().value
+            entries.remove()
+            publish()
+            if (pendingTvPosters.isNotEmpty()) {
+                Choreographer.getInstance().postFrameCallback(this)
+            } else {
+                tvPosterFrameScheduled = false
+            }
+        }
+    }
+
     private fun setSmoothPosterDrawable(view: ImageView, imageKey: String, newDrawable: Drawable, animate: Boolean) {
+        if (view.id != R.id.imageView || !isLayout(TV) || !DeviceProfile.isUltraPotato(view.context)) {
+            applyPosterDrawable(view, imageKey, newDrawable, animate)
+            return
+        }
+
+        val filterVersion = NsfwFilterEngine.configVersion.value
+        val previousDrawable = view.drawable
+        pendingTvPosters[view] = {
+            if (view.getTag(R.id.coil_image_url_tag) == imageKey &&
+                view.drawable === previousDrawable &&
+                NsfwFilterEngine.configVersion.value == filterVersion
+            ) {
+                applyPosterDrawable(view, imageKey, newDrawable, animate = false)
+            }
+        }
+        if (!tvPosterFrameScheduled) {
+            tvPosterFrameScheduled = true
+            Choreographer.getInstance().postFrameCallback(publishTvPosterFrame)
+        }
+    }
+
+    private fun applyPosterDrawable(view: ImageView, imageKey: String, newDrawable: Drawable, animate: Boolean) {
         if (newDrawable is BitmapDrawable) {
             val b = newDrawable.bitmap
             if (b == null || b.isRecycled) {
