@@ -286,8 +286,15 @@ class HomeParentItemAdapterPreview(
 
         private val homeNonePadding: View = itemView.findViewById(R.id.home_none_padding)
 
+        private var lastPreview: Resource<Pair<Boolean, List<LoadResponse>>>? = null
+        private var selectedTvItem: LoadResponse? = null
+        private var selectedTvPosition = -1
+
         fun onSelect(item: LoadResponse, position: Int) {
             (binding as? FragmentHomeHeadTvBinding)?.apply {
+                if (selectedTvItem === item && selectedTvPosition == position) return
+                selectedTvItem = item
+                selectedTvPosition = position
                 homePreviewDescription.isGone = item.plot.isNullOrBlank()
                 homePreviewDescription.text = item.plot?.html() ?: ""
 
@@ -588,6 +595,12 @@ class HomeParentItemAdapterPreview(
         }
 
         private fun updatePreview(preview: Resource<Pair<Boolean, List<LoadResponse>>>) {
+            if (binding is FragmentHomeHeadTvBinding) {
+                // LiveData redelivers the last preview when this holder reattaches.
+                if (lastPreview === preview) return
+                lastPreview = preview
+                selectedTvItem = null
+            }
             if (preview is Resource.Success) {
                 homeNonePadding.apply {
                     val params = layoutParams

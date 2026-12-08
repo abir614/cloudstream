@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream3.ui.home
 
 import android.content.Context
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -43,11 +44,24 @@ class HomeScrollViewHolderState(view: ViewBinding) : ViewHolderState<Boolean>(vi
     private val startPosterWhenIdle = object : Runnable {
         override fun run() {
             if (!itemView.isAttachedToWindow) return
-            val scrolling = generateSequence(itemView.parent) { it.parent }
-                .filterIsInstance<RecyclerView>()
-                .any { it.scrollState != RecyclerView.SCROLL_STATE_IDLE }
-            if (scrolling) {
-                itemView.postDelayed(this, 80L)
+            var parent = itemView.parent
+            var delayMs = 0L
+            val now = SystemClock.uptimeMillis()
+            while (parent != null) {
+                if (parent is RecyclerView) {
+                    if (parent.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
+                        delayMs = maxOf(delayMs, 120L)
+                    }
+                    val lastScroll = parent.getTag(R.id.home_last_scroll_uptime) as? Long
+                    if (lastScroll != null) {
+                        // Brief stops between D-pad presses or swipes are still part of one gesture sequence.
+                        delayMs = maxOf(delayMs, 500L - (now - lastScroll))
+                    }
+                }
+                parent = parent.parent
+            }
+            if (delayMs > 0) {
+                itemView.postDelayed(this, delayMs)
                 return
             }
             val load = pendingPoster
