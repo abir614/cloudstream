@@ -86,7 +86,8 @@ object SearchResultBuilder {
         itemView: View,
         nextFocusUp: Int? = null,
         nextFocusDown: Int? = null,
-        colorCallback: ((Palette) -> Unit)? = null
+        colorCallback: ((Palette) -> Unit)? = null,
+        deferPoster: ((() -> Unit) -> Unit)? = null,
     ) {
         if (!isCacheInitialized) {
             updateCache(itemView.context)
@@ -245,13 +246,24 @@ object SearchResultBuilder {
             } else {
                 1f
             }
-            cardView.loadImage(card.posterUrl, card.posterHeaders) {
-                size(
-                    (targetW * decodeScale).toInt().coerceAtLeast(1),
-                    (targetH * decodeScale).toInt().coerceAtLeast(1),
-                )
-                placeholder { getImageFromDrawable(itemView.context, R.drawable.default_cover) }
-                error { getImageFromDrawable(itemView.context, R.drawable.default_cover) }
+            val loadPoster = {
+                cardView.loadImage(card.posterUrl, card.posterHeaders) {
+                    size(
+                        (targetW * decodeScale).toInt().coerceAtLeast(1),
+                        (targetH * decodeScale).toInt().coerceAtLeast(1),
+                    )
+                    placeholder { getImageFromDrawable(context, R.drawable.default_cover) }
+                    error { getImageFromDrawable(context, R.drawable.default_cover) }
+                }
+            }
+            val isCurrentPoster = cardView.getTag(R.id.coil_image_loaded_tag) == card.posterUrl &&
+                cardView.getTag(R.id.coil_image_filter_version_tag) == NsfwFilterEngine.configVersion.value &&
+                cardView.drawable != null
+            if (deferPoster != null && isConstrainedTv && !isCurrentPoster) {
+                cardView.loadImage(R.drawable.default_cover)
+                deferPoster { loadPoster() }
+            } else {
+                loadPoster()
             }
         } else {
             if (!isAdultAllowed && filterLevel == NsfwFilterLevel.EXTREME) {

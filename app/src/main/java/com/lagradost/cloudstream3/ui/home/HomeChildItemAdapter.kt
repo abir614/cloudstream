@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.view.isVisible
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.viewbinding.ViewBinding
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.SearchResponse
@@ -36,6 +37,45 @@ class HomeScrollViewHolderState(view: ViewBinding) : ViewHolderState<Boolean>(vi
     // but this is because the focus clears before the view is removed
     // so we have to manually store it
     var wasFocused: Boolean = false
+
+    private var pendingPoster: (() -> Unit)? = null
+
+    private val startPosterWhenIdle = object : Runnable {
+        override fun run() {
+            if (!itemView.isAttachedToWindow) return
+            val scrolling = generateSequence(itemView.parent) { it.parent }
+                .filterIsInstance<RecyclerView>()
+                .any { it.scrollState != RecyclerView.SCROLL_STATE_IDLE }
+            if (scrolling) {
+                itemView.postDelayed(this, 80L)
+                return
+            }
+            val load = pendingPoster
+            pendingPoster = null
+            load?.invoke()
+        }
+    }
+
+    fun deferPoster(load: () -> Unit) {
+        pendingPoster = load
+        schedulePoster()
+    }
+
+    fun schedulePoster() {
+        if (pendingPoster == null || !itemView.isAttachedToWindow) return
+        itemView.removeCallbacks(startPosterWhenIdle)
+        itemView.postDelayed(startPosterWhenIdle, 80L)
+    }
+
+    fun pausePoster() {
+        if (pendingPoster != null) itemView.removeCallbacks(startPosterWhenIdle)
+    }
+
+    fun clearPendingPoster() {
+        pausePoster()
+        pendingPoster = null
+    }
+
     override fun save(): Boolean = wasFocused
     override fun restore(state: Boolean) {
         if (state) {
@@ -74,11 +114,6 @@ class ResumeItemAdapter(
             false
         ) else HomeRemoveGridBinding.inflate(inflater, parent, false)
         return HomeScrollViewHolderState(binding)
-    }
-
-    override fun onClearView(holder: ViewHolderState<Boolean>) {
-        // Clear the image, idk if this saves ram or not, but I guess?
-        clearImage(holder.view.root.findViewById(R.id.imageView))
     }
 
     override fun onBindFooter(holder: ViewHolderState<Boolean>) {
@@ -178,11 +213,20 @@ open class HomeChildItemAdapter(
     protected var setWidth = 0
     protected var setHeight = 0
 
+    override fun onViewAttachedToWindow(holder: ViewHolderState<Boolean>) {
+        (holder as? HomeScrollViewHolderState)?.schedulePoster()
+    }
+
+    override fun onViewDetachedFromWindow(holder: ViewHolderState<Boolean>) {
+        (holder as? HomeScrollViewHolderState)?.pausePoster()
+    }
+
     override fun onClearView(holder: ViewHolderState<Boolean>) {
+        (holder as? HomeScrollViewHolderState)?.clearPendingPoster()
         val iv = when (val binding = holder.view) {
             is HomeResultGridBinding -> binding.imageView
             is HomeResultGridExpandedBinding -> binding.imageView
-            else -> null
+            else -> holder.itemView.findViewById<android.widget.ImageView>(R.id.imageView)
         }
         clearImage(iv)
     }
@@ -292,13 +336,15 @@ open class HomeChildItemAdapter(
         item: SearchResponse,
         position: Int
     ) {
+        val scrollHolder = holder as? HomeScrollViewHolderState
+        scrollHolder?.clearPendingPoster()
         applyBinding(holder, position == 0)
 
         SearchResultBuilder.bind(
             clickCallback = { click ->
                 // ok, so here we hijack the callback to fix the focus
                 when (click.action) {
-                    SEARCH_ACTION_LOAD -> (holder as? HomeScrollViewHolderState)?.wasFocused = true
+                    SEARCH_ACTION_LOAD -> scrollHolder?.wasFocused = true
                 }
                 clickCallback(click)
             },
@@ -306,7 +352,8 @@ open class HomeChildItemAdapter(
             position,
             holder.itemView,
             nextFocusUp,
-            nextFocusDown
+            nextFocusDown,
+            deferPoster = scrollHolder?.let { it::deferPoster },
         )
 
         holder.itemView.tag = position
