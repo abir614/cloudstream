@@ -67,6 +67,7 @@ jvmTarget = "11"
 jdkToolchain = "17"
 minSdk = "23"
 compileSdk = "37"
+compileSdkMinor = "1"
 targetSdk = "36"
 
 versionCode = "69"

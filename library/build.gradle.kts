@@ -46,7 +46,11 @@ kotlin {
         // If this is the same com.lagradost.cloudstream3.R stops working
         namespace = "com.lagradost.api"
 
-        compileSdk = libs.versions.compileSdk.get().toInt()
+        compileSdk {
+            version = release(libs.versions.compileSdk.get().toInt()) {
+                minorApiLevel = libs.versions.compileSdkMinor.get().toInt()
+            }
+        }
         minSdk = libs.versions.minSdk.get().toInt()
 
         compilerOptions {
