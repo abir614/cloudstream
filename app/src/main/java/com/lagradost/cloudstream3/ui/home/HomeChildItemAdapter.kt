@@ -1,15 +1,12 @@
 package com.lagradost.cloudstream3.ui.home
 
 import android.content.Context
-import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.cardview.widget.CardView
 import androidx.core.view.isVisible
 import androidx.preference.PreferenceManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.viewbinding.ViewBinding
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.SearchResponse
@@ -39,58 +36,6 @@ class HomeScrollViewHolderState(view: ViewBinding) : ViewHolderState<Boolean>(vi
     // but this is because the focus clears before the view is removed
     // so we have to manually store it
     var wasFocused: Boolean = false
-
-    private var pendingPoster: (() -> Unit)? = null
-
-    private val startPosterWhenIdle = object : Runnable {
-        override fun run() {
-            if (!itemView.isAttachedToWindow) return
-            var parent = itemView.parent
-            var delayMs = 0L
-            val now = SystemClock.uptimeMillis()
-            while (parent != null) {
-                if (parent is RecyclerView) {
-                    if (parent.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
-                        delayMs = maxOf(delayMs, 120L)
-                    }
-                    val lastScroll = parent.getTag(R.id.home_last_scroll_uptime) as? Long
-                    if (lastScroll != null) {
-                        // Brief stops between D-pad presses or swipes are still part of one gesture sequence.
-                        delayMs = maxOf(delayMs, 500L - (now - lastScroll))
-                    }
-                }
-                parent = parent.parent
-            }
-            if (delayMs > 0) {
-                itemView.postDelayed(this, delayMs)
-                return
-            }
-            val load = pendingPoster
-            pendingPoster = null
-            load?.invoke()
-        }
-    }
-
-    fun deferPoster(load: () -> Unit) {
-        pendingPoster = load
-        schedulePoster()
-    }
-
-    fun schedulePoster() {
-        if (pendingPoster == null || !itemView.isAttachedToWindow) return
-        itemView.removeCallbacks(startPosterWhenIdle)
-        itemView.postDelayed(startPosterWhenIdle, 80L)
-    }
-
-    fun pausePoster() {
-        if (pendingPoster != null) itemView.removeCallbacks(startPosterWhenIdle)
-    }
-
-    fun clearPendingPoster() {
-        pausePoster()
-        pendingPoster = null
-    }
-
     override fun save(): Boolean = wasFocused
     override fun restore(state: Boolean) {
         if (state) {
@@ -129,6 +74,11 @@ class ResumeItemAdapter(
             false
         ) else HomeRemoveGridBinding.inflate(inflater, parent, false)
         return HomeScrollViewHolderState(binding)
+    }
+
+    override fun onClearView(holder: ViewHolderState<Boolean>) {
+        // Clear the image, idk if this saves ram or not, but I guess?
+        clearImage(holder.view.root.findViewById(R.id.imageView))
     }
 
     override fun onBindFooter(holder: ViewHolderState<Boolean>) {
@@ -228,20 +178,11 @@ open class HomeChildItemAdapter(
     protected var setWidth = 0
     protected var setHeight = 0
 
-    override fun onViewAttachedToWindow(holder: ViewHolderState<Boolean>) {
-        (holder as? HomeScrollViewHolderState)?.schedulePoster()
-    }
-
-    override fun onViewDetachedFromWindow(holder: ViewHolderState<Boolean>) {
-        (holder as? HomeScrollViewHolderState)?.pausePoster()
-    }
-
     override fun onClearView(holder: ViewHolderState<Boolean>) {
-        (holder as? HomeScrollViewHolderState)?.clearPendingPoster()
         val iv = when (val binding = holder.view) {
             is HomeResultGridBinding -> binding.imageView
             is HomeResultGridExpandedBinding -> binding.imageView
-            else -> holder.itemView.findViewById<android.widget.ImageView>(R.id.imageView)
+            else -> null
         }
         clearImage(iv)
     }
@@ -269,29 +210,15 @@ open class HomeChildItemAdapter(
             iv?.foreground = null
             iv?.isDuplicateParentStateEnabled = false
         }
-        val isUltraLowEnd = DeviceProfile.isUltraPotato(parent.context)
-        if (DeviceProfile.hasBrokenHardwareGpu() || isUltraLowEnd) {
+        if (DeviceProfile.hasBrokenHardwareGpu() || DeviceProfile.isUltraPotato(parent.context)) {
             card?.cardElevation = 0f
             card?.elevation = 0f
             card?.preventCornerOverlap = false
-        }
-        if (isUltraLowEnd && isLayout(TV)) {
-            // Expanded cards also have an outer CardView around the poster and title.
-            // Its outline clips the poster even after the inner clip is disabled.
-            val rootCard = binding.root as? CardView
-            rootCard?.radius = 0f
-            rootCard?.clipToOutline = false
-            if (card !== rootCard) {
-                card?.radius = 0f
-                card?.clipToOutline = false
-            }
         }
         return HomeScrollViewHolderState(binding)
     }
 
     companion object {
-        internal const val CONSTRAINED_TV_POSTER_MAX_PX = 192f
-
         // Share views cleanly across HomeChildItemAdapters without forcing frequent re-creation on scroll
         val sharedPool =
             newSharedPool { setMaxRecycledViews(CONTENT, 64) }
@@ -365,15 +292,13 @@ open class HomeChildItemAdapter(
         item: SearchResponse,
         position: Int
     ) {
-        val scrollHolder = holder as? HomeScrollViewHolderState
-        scrollHolder?.clearPendingPoster()
         applyBinding(holder, position == 0)
 
         SearchResultBuilder.bind(
             clickCallback = { click ->
                 // ok, so here we hijack the callback to fix the focus
                 when (click.action) {
-                    SEARCH_ACTION_LOAD -> scrollHolder?.wasFocused = true
+                    SEARCH_ACTION_LOAD -> (holder as? HomeScrollViewHolderState)?.wasFocused = true
                 }
                 clickCallback(click)
             },
@@ -381,8 +306,7 @@ open class HomeChildItemAdapter(
             position,
             holder.itemView,
             nextFocusUp,
-            nextFocusDown,
-            deferPoster = scrollHolder?.let { it::deferPoster },
+            nextFocusDown
         )
 
         holder.itemView.tag = position

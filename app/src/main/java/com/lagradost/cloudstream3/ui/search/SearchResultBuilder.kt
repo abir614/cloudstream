@@ -86,8 +86,7 @@ object SearchResultBuilder {
         itemView: View,
         nextFocusUp: Int? = null,
         nextFocusDown: Int? = null,
-        colorCallback: ((Palette) -> Unit)? = null,
-        deferPoster: ((() -> Unit) -> Unit)? = null,
+        colorCallback: ((Palette) -> Unit)? = null
     ) {
         if (!isCacheInitialized) {
             updateCache(itemView.context)
@@ -242,28 +241,17 @@ object SearchResultBuilder {
             val targetW = bg.layoutParams?.width?.takeIf { it > 0 } ?: HomeChildItemAdapter.minPosterSize
             val targetH = bg.layoutParams?.height?.takeIf { it > 0 } ?: HomeChildItemAdapter.maxPosterSize
             val decodeScale = if (isConstrainedTv) {
-                minOf(1f, HomeChildItemAdapter.CONSTRAINED_TV_POSTER_MAX_PX / maxOf(targetW, targetH))
+                minOf(1f, 256f / maxOf(targetW, targetH))
             } else {
                 1f
             }
-            val loadPoster = {
-                cardView.loadImage(card.posterUrl, card.posterHeaders) {
-                    size(
-                        (targetW * decodeScale).toInt().coerceAtLeast(1),
-                        (targetH * decodeScale).toInt().coerceAtLeast(1),
-                    )
-                    placeholder { getImageFromDrawable(context, R.drawable.default_cover) }
-                    error { getImageFromDrawable(context, R.drawable.default_cover) }
-                }
-            }
-            val isCurrentPoster = cardView.getTag(R.id.coil_image_loaded_tag) == card.posterUrl &&
-                cardView.getTag(R.id.coil_image_filter_version_tag) == NsfwFilterEngine.configVersion.value &&
-                cardView.drawable != null
-            if (deferPoster != null && isConstrainedTv && !isCurrentPoster) {
-                cardView.loadImage(R.drawable.default_cover)
-                deferPoster { loadPoster() }
-            } else {
-                loadPoster()
+            cardView.loadImage(card.posterUrl, card.posterHeaders) {
+                size(
+                    (targetW * decodeScale).toInt().coerceAtLeast(1),
+                    (targetH * decodeScale).toInt().coerceAtLeast(1),
+                )
+                placeholder { getImageFromDrawable(itemView.context, R.drawable.default_cover) }
+                error { getImageFromDrawable(itemView.context, R.drawable.default_cover) }
             }
         } else {
             if (!isAdultAllowed && filterLevel == NsfwFilterLevel.EXTREME) {
