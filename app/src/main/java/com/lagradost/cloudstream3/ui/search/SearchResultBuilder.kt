@@ -242,7 +242,7 @@ object SearchResultBuilder {
             val targetW = bg.layoutParams?.width?.takeIf { it > 0 } ?: HomeChildItemAdapter.minPosterSize
             val targetH = bg.layoutParams?.height?.takeIf { it > 0 } ?: HomeChildItemAdapter.maxPosterSize
             val decodeScale = if (isConstrainedTv) {
-                minOf(1f, 256f / maxOf(targetW, targetH))
+                minOf(1f, HomeChildItemAdapter.CONSTRAINED_TV_POSTER_MAX_PX / maxOf(targetW, targetH))
             } else {
                 1f
             }

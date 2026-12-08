@@ -268,15 +268,23 @@ open class HomeChildItemAdapter(
             iv?.foreground = null
             iv?.isDuplicateParentStateEnabled = false
         }
-        if (DeviceProfile.hasBrokenHardwareGpu() || DeviceProfile.isUltraPotato(parent.context)) {
+        val isUltraLowEnd = DeviceProfile.isUltraPotato(parent.context)
+        if (DeviceProfile.hasBrokenHardwareGpu() || isUltraLowEnd) {
             card?.cardElevation = 0f
             card?.elevation = 0f
             card?.preventCornerOverlap = false
+        }
+        if (card != null && isUltraLowEnd && isLayout(TV)) {
+            // Avoid a rounded clipping operation on every textured card during a fling.
+            card.radius = 0f
+            card.clipToOutline = false
         }
         return HomeScrollViewHolderState(binding)
     }
 
     companion object {
+        internal const val CONSTRAINED_TV_POSTER_MAX_PX = 192f
+
         // Share views cleanly across HomeChildItemAdapters without forcing frequent re-creation on scroll
         val sharedPool =
             newSharedPool { setMaxRecycledViews(CONTENT, 64) }

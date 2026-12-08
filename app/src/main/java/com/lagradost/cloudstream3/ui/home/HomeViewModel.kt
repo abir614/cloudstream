@@ -545,6 +545,13 @@ class HomeViewModel : ViewModel() {
                 val dm = preloaderContext.resources.displayMetrics
                 val heroWidthPx = if (isLowEnd) dm.widthPixels.coerceIn(480, 720) else dm.widthPixels.coerceIn(720, 1280)
                 val heroHeightPx = if (isLowEnd) 360 else 640
+                val railDecodeScale = if (isLayout(TV) && DeviceProfile.isUltraPotato(preloaderContext)) {
+                    minOf(1f, HomeChildItemAdapter.CONSTRAINED_TV_POSTER_MAX_PX / maxOf(posterWidthPx, posterHeightPx))
+                } else {
+                    1f
+                }
+                val railWidthPx = (posterWidthPx * railDecodeScale).toInt().coerceAtLeast(1)
+                val railHeightPx = (posterHeightPx * railDecodeScale).toInt().coerceAtLeast(1)
 
                 // 2. Viewport-First Hardware-Adaptive Preload:
                 // Preload the visible viewport (banners at hero resolution + top rail posters) across ALL
@@ -599,8 +606,8 @@ class HomeViewModel : ViewModel() {
                                     try {
                                         val isBannerTarget = bannerUrlSet.contains(item.posterUrl)
                                         val timeoutMs = if (isBannerTarget) 4000L else if (isLowEnd) 2500L else 2000L
-                                        val targetW = if (isBannerTarget) heroWidthPx else posterWidthPx
-                                        val targetH = if (isBannerTarget) heroHeightPx else posterHeightPx
+                                        val targetW = if (isBannerTarget) heroWidthPx else railWidthPx
+                                        val targetH = if (isBannerTarget) heroHeightPx else railHeightPx
                                         withTimeoutOrNull(timeoutMs) {
                                             val needsSoftwareForFilter = shouldFilter &&
                                                 com.lagradost.cloudstream3.domain.engine.OnDeviceNsfwClassifier.getCachedScore(item.posterUrl, preloaderContext) == null &&
