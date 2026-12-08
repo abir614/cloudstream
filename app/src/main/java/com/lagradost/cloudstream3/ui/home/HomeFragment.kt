@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.DialogInterface
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -678,6 +679,8 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                 val isUltraLowEnd = DeviceProfile.isUltraPotato(ctx)
                 val isLowEnd = isUltraLowEnd || DeviceProfile.isLowEnd(ctx)
                 (homeMasterRecycler.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.apply {
+                    // A speculative vertical row bind starts work for a nested poster list.
+                    isItemPrefetchEnabled = !isUltraLowEnd
                     initialPrefetchItemCount = if (isLowEnd) 2 else 3
                 }
                 if (isLowEnd) {
@@ -737,8 +740,13 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             homeMasterRecycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
                 private val locRect = IntArray(2)
                 private val headerOffsetPx = 60.toPx.toFloat()
+                private val trackPosterMotion = isLayout(TV) &&
+                    DeviceProfile.isUltraPotato(homeMasterRecycler.context)
 
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    if (trackPosterMotion && dy != 0) {
+                        recyclerView.setTag(R.id.home_last_scroll_uptime, SystemClock.uptimeMillis())
+                    }
                     if (isLayout(PHONE)) {
                         // Fab is only relevant to Phone
                         if (dy > 0) { //check for scroll down
