@@ -110,8 +110,9 @@ object ImageLoader {
         val dispatcher = Dispatcher().apply {
             when (tier) {
                 DeviceTier.LOW -> if (isPotato) {
-                    maxRequests = 36
-                    maxRequestsPerHost = 16
+                    // Poster responses otherwise compete with rendering and classification on TV sticks.
+                    maxRequests = 8
+                    maxRequestsPerHost = 4
                 } else {
                     maxRequests = 48
                     maxRequestsPerHost = 18
@@ -129,7 +130,7 @@ object ImageLoader {
 
         val connectionPool = ConnectionPool(
             maxIdleConnections = when (tier) {
-                DeviceTier.LOW -> if (isPotato) 10 else 16
+                DeviceTier.LOW -> if (isPotato) 4 else 16
                 DeviceTier.MID -> 24
                 DeviceTier.HIGH -> 48
             },
@@ -177,7 +178,7 @@ object ImageLoader {
         val isPotato = DeviceProfile.isUltraPotato(context)
         val config = DeviceProfile.getCoilConfig(context)
         val coilDispatcher = when {
-            isPotato -> Dispatchers.IO.limitedParallelism(6)
+            isPotato -> Dispatchers.IO.limitedParallelism(2)
             tier == DeviceTier.LOW -> Dispatchers.IO.limitedParallelism(8)
             else -> Dispatchers.IO.limitedParallelism(12)
         }
@@ -303,7 +304,7 @@ object ImageLoader {
         // 1. Strict pre-load inspection: if content is already known NSFW via text or AI cache, censor or hide immediately
         if (shouldCensor) {
             val level = NsfwFilterEngine.getFilterLevel(context)
-            if ((imageData is String && NsfwFilterEngine.isNsfwText("", imageData, null, level)) ||
+            if ((imageData is String && NsfwFilterEngine.isNsfwUrl(imageData, level)) ||
                 OnDeviceNsfwClassifier.isCachedNsfw(imageKey, context, level)
             ) {
                 disposeRequest(this)
@@ -323,7 +324,7 @@ object ImageLoader {
                     return
                 }
             }
-            if ((imageData is String && NsfwFilterEngine.isNsfwText("", imageData, null, level)) ||
+            if ((imageData is String && NsfwFilterEngine.isNsfwUrl(imageData, level)) ||
                 OnDeviceNsfwClassifier.isCachedNsfw(imageKey, context, level)
             ) {
                 disposeRequest(this)
