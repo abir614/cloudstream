@@ -237,6 +237,8 @@ private class NoPreviewGenerator : IPreviewGenerator {
 }
 
 private class M3u8PreviewGenerator(override var params: ImageParams) : IPreviewGenerator {
+    private val previewLock = Any()
+
     // generated images 1:1 to idx of hsl
     private var images: Array<Bitmap?> = arrayOf()
 
@@ -250,19 +252,20 @@ private class M3u8PreviewGenerator(override var params: ImageParams) : IPreviewG
     private var prefixSum: Array<Double> = arrayOf()
 
     // how many images has been generated
+    @Volatile
     override var loadedImages: Int = 0
 
     // how many images we can generate in total, == hsl.size ?: 0
     private var totalImages: Int = 0
 
-    override fun hasPreview(): Boolean {
-        return totalImages > 0 && loadedImages >= minOf(totalImages, 4)
+    override fun hasPreview(): Boolean = synchronized(previewLock) {
+        totalImages > 0 && loadedImages >= minOf(totalImages, 4)
     }
 
     override fun getPreviewImage(fraction: Float): Bitmap? {
         var bestIdx = -1
         var bestDiff = Double.MAX_VALUE
-        synchronized(images) {
+        synchronized(previewLock) {
             // just find the best one in a for loop, we don't care about bin searching rn
             for (i in images.indices) {
                 val diff = prefixSum[i].minus(fraction).absoluteValue
@@ -279,29 +282,29 @@ private class M3u8PreviewGenerator(override var params: ImageParams) : IPreviewG
     }
 
     private fun clear() {
-        synchronized(images) {
+        synchronized(previewLock) {
             currentJob?.cancel()
+            currentJob = null
             images = arrayOf()
             prefixSum = arrayOf()
             loadedImages = 0
             totalImages = 0
+            durationMs = 0L
         }
     }
 
     override fun release() {
         clear()
-        images = arrayOf()
     }
 
+    @Volatile
     override var durationMs: Long = 0L
 
     private var currentJob: Job? = null
-    fun load(url: String, headers: Map<String, String>) {
+    fun load(url: String, headers: Map<String, String>) = synchronized(previewLock) {
         clear()
-        currentJob?.cancel()
         currentJob = ioSafe {
             withContext(Dispatchers.IO) {
-                if (BuildConfig.DEBUG) Log.d(TAG, "Loading with url = $url headers = $headers")
                 val hsl = M3u8Helper2.hslLazy(
                     M3u8Helper.M3u8Stream(
                         streamUrl = url,
@@ -314,44 +317,47 @@ private class M3u8PreviewGenerator(override var params: ImageParams) : IPreviewG
                 // no support for encryption atm
                 if (hsl.isEncrypted) {
                     if (BuildConfig.DEBUG) Log.d(TAG, "m3u8 is encrypted")
-                    totalImages = 0
                     return@withContext
                 }
 
                 // total duration of the entire m3u8 in seconds
-                val duration = hsl.allTsLinks.sumOf { it.time ?: 0.0 }
-                durationMs = (duration * 1000.0).toLong()
-                val durationInv = 1.0 / duration
+                val segments = hsl.allTsLinks
+                val duration = segments.sumOf { it.time ?: 0.0 }
 
                 // if the total duration is less then 10s then something is very wrong or
                 // too short playback to matter
-                if (duration <= 10.0) {
-                    totalImages = 0
+                if (!duration.isFinite() || duration <= 10.0) {
                     return@withContext
                 }
 
-                totalImages = hsl.allTsLinks.size
+                val durationInv = 1.0 / duration
+                val count = segments.size
+                val generatedImages = arrayOfNulls<Bitmap>(count)
 
                 // we cant init directly as it is no guarantee of in order
-                prefixSum = Array(hsl.allTsLinks.size + 1) { 0.0 }
+                val segmentStarts = Array(count + 1) { 0.0 }
                 var runningSum = 0.0
-                for (i in hsl.allTsLinks.indices) {
-                    runningSum += (hsl.allTsLinks[i].time ?: 0.0)
-                    prefixSum[i + 1] = runningSum * durationInv
+                for (i in segments.indices) {
+                    runningSum += (segments[i].time ?: 0.0)
+                    segmentStarts[i + 1] = runningSum * durationInv
                 }
-                synchronized(images) {
-                    images = Array(hsl.size) { null }
+                synchronized(previewLock) {
+                    if (!isActive) return@withContext
+                    images = generatedImages
+                    prefixSum = segmentStarts
+                    totalImages = count
+                    durationMs = (duration * 1000.0).toLong()
                     loadedImages = 0
                 }
 
                 val maxLod = ceil(log2(duration)).toInt().coerceIn(MIN_LOD, MAX_LOD)
-                val count = hsl.allTsLinks.size
                 var consecutiveFailures = 0
                 for (l in 1..maxLod) {
                     val items = (1 shl (l - 1))
                     for (i in 0 until items) {
-                        val index = (count.div(1 shl l) + (i * count) / items).coerceIn(0, hsl.size)
-                        if (synchronized(images) { images[index] } != null) {
+                        val index = (count.div(1 shl l) + (i * count) / items).coerceIn(0, count - 1)
+                        if (!isActive) return@withContext
+                        if (generatedImages[index] != null) {
                             continue
                         }
                         if (consecutiveFailures >= 3) {
@@ -360,7 +366,7 @@ private class M3u8PreviewGenerator(override var params: ImageParams) : IPreviewG
                         }
                         if (BuildConfig.DEBUG) Log.d(TAG, "Generating preview for $index")
 
-                        val ts = hsl.allTsLinks[index]
+                        val ts = segments[index]
                         var segRetriever: MediaMetadataRetriever? = null
                         try {
                             segRetriever = MediaMetadataRetriever()
@@ -377,8 +383,9 @@ private class M3u8PreviewGenerator(override var params: ImageParams) : IPreviewG
                                 continue
                             }
                             consecutiveFailures = 0
-                            synchronized(images) {
-                                images[index] = img
+                            synchronized(previewLock) {
+                                if (!isActive || images !== generatedImages) return@withContext
+                                generatedImages[index] = img
                                 loadedImages += 1
                             }
                         } catch (t: Throwable) {

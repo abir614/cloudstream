@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
 import android.view.View
@@ -35,6 +36,7 @@ import com.lagradost.cloudstream3.utils.DeviceProfile
 import com.lagradost.cloudstream3.utils.DeviceTier
 import com.lagradost.cloudstream3.utils.ImageLoader
 import org.tensorflow.lite.Interpreter
+import com.lagradost.cloudstream3.utils.telemetry.RemoteCrashReporter
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -57,6 +59,7 @@ import java.util.concurrent.RejectedExecutionHandler
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Ultra-Lightweight, Production-Grade On-Device AI Classification Engine.
@@ -112,6 +115,48 @@ object OnDeviceNsfwClassifier {
     private val sessionPoolLock = java.util.concurrent.locks.ReentrantLock()
     private val sessionAvailable = sessionPoolLock.newCondition()
     private val activeSessionCount = AtomicInteger(0)
+
+    private enum class ModelDiagnostic {
+        INFERENCE_SAMPLE, SLOW_INFERENCE, MEMORY_PRESSURE, MODEL_UNAVAILABLE,
+        SESSION_UNAVAILABLE, INTERPRETER_INIT_FALLBACK, INTERPRETER_INIT_FAILED,
+        EXECUTION_FALLBACK, BITMAP_COPY_FAILED;
+
+        val lastReportedMs = AtomicLong(-60_000L)
+    }
+
+    private fun reportModelDiagnostic(
+        event: ModelDiagnostic,
+        elapsedMs: Long? = null,
+        preprocessingMs: Long? = null,
+        error: Throwable? = null,
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        val last = event.lastReportedMs.get()
+        if (now - last < 60_000L || !event.lastReportedMs.compareAndSet(last, now)) return
+
+        val data = buildMap {
+            elapsedMs?.let { put("elapsed_ms", it.toString()) }
+            preprocessingMs?.let { put("preprocessing_ms", it.toString()) }
+            error?.let { put("exception_type", it.javaClass.simpleName) }
+            put("active_sessions", activeSessionCount.get().toString())
+        }
+        val message = "NSFW TFLite: ${event.name}"
+        val level = if (event == ModelDiagnostic.INFERENCE_SAMPLE) "INFO" else "WARN"
+        Log.println(if (level == "INFO") Log.INFO else Log.WARN, TAG, "$message $data")
+        runCatching { RemoteCrashReporter.dispatchDiagnosticLogAsync(level, TAG, message, data = data) }
+    }
+
+    private fun shouldUseModelFallback(ctx: Context): Boolean {
+        if (isModelPermanentlyUnavailable) {
+            reportModelDiagnostic(ModelDiagnostic.MODEL_UNAVAILABLE)
+            return true
+        }
+        if (isDeviceUnderMemoryPressure(ctx)) {
+            reportModelDiagnostic(ModelDiagnostic.MEMORY_PRESSURE)
+            return true
+        }
+        return false
+    }
 
     private data class StaticHwCapabilities(
         val tier: DeviceTier,
@@ -307,6 +352,7 @@ object OnDeviceNsfwClassifier {
         }
 
         fun execute(bitmap: Bitmap, ctx: Context): Float {
+            val preprocessingStart = SystemClock.elapsedRealtime()
             return try {
                 if (bitmap.isRecycled) return 0.0f
                 scratchCanvas.drawColor(Color.BLACK)
@@ -327,20 +373,22 @@ object OnDeviceNsfwClassifier {
                             try { copy.recycle() } catch (_: Throwable) {}
                         }
                     } else {
+                        reportModelDiagnostic(ModelDiagnostic.BITMAP_COPY_FAILED)
                         return classifyPotatoFastScore(BitmapDrawable(ctx.resources, bitmap), ctx)
                     }
                 } else {
                     scratchCanvas.drawBitmap(bitmap, null, scratchRect, scratchPaint)
                 }
 
-                runInferenceInternal()
+                runInferenceInternal(preprocessingStart)
             } catch (t: Throwable) {
-                Log.w(TAG, "Inference session execution warning: ${t.message}")
+                reportModelDiagnostic(ModelDiagnostic.EXECUTION_FALLBACK, error = t)
                 classifyPotatoFastScore(BitmapDrawable(ctx.resources, bitmap), ctx)
             }
         }
 
         fun execute(drawable: Drawable, ctx: Context): Float {
+            val preprocessingStart = SystemClock.elapsedRealtime()
             return try {
                 scratchCanvas.drawColor(Color.BLACK)
                 if (drawable is BitmapDrawable) {
@@ -352,14 +400,14 @@ object OnDeviceNsfwClassifier {
                     drawable.draw(scratchCanvas)
                 }
 
-                runInferenceInternal()
+                runInferenceInternal(preprocessingStart)
             } catch (t: Throwable) {
-                Log.w(TAG, "Inference session execution warning: ${t.message}")
+                reportModelDiagnostic(ModelDiagnostic.EXECUTION_FALLBACK, error = t)
                 classifyPotatoFastScore(drawable, ctx)
             }
         }
 
-        private fun runInferenceInternal(): Float {
+        private fun runInferenceInternal(preprocessingStart: Long): Float {
             scratchBitmap.getPixels(scratchPixels, 0, INPUT_DIM, 0, 0, INPUT_DIM, INPUT_DIM)
 
             var byteIdx = 0
@@ -395,7 +443,11 @@ object OnDeviceNsfwClassifier {
             inputBuffer.put(scratchByteArray)
             inputBuffer.rewind()
 
+            val start = SystemClock.elapsedRealtime()
             interpreter.run(inputBuffer, outputProb)
+            val elapsedMs = SystemClock.elapsedRealtime() - start
+            val event = if (elapsedMs >= 100L) ModelDiagnostic.SLOW_INFERENCE else ModelDiagnostic.INFERENCE_SAMPLE
+            reportModelDiagnostic(event, elapsedMs, preprocessingMs = start - preprocessingStart)
 
             val drawings = outputProb[0][CLASS_DRAWINGS]
             val hentai = outputProb[0][CLASS_HENTAI]
@@ -905,7 +957,7 @@ object OnDeviceNsfwClassifier {
                 }
 
                 // If device is under active severe memory pressure or model unavailable, use fast visual fallback without poisoning disk cache with 1.0f
-                if (isDeviceUnderMemoryPressure(appContext) || isModelPermanentlyUnavailable) {
+                if (shouldUseModelFallback(appContext)) {
                     val (score, canPersist) = evaluateFastFallbackScore(drawable, appContext, fast)
                     if (canPersist) {
                         recordScore(imageKey, score, appContext, resolvedHash)
@@ -1238,7 +1290,7 @@ object OnDeviceNsfwClassifier {
             }
             Interpreter(modelBuffer, options)
         } catch (t: Throwable) {
-            Log.w(TAG, "Primary interpreter init failed, falling back to safe CPU: ${t.message}")
+            reportModelDiagnostic(ModelDiagnostic.INTERPRETER_INIT_FALLBACK, error = t)
             val safeOptions = Interpreter.Options().apply {
                 setNumThreads(1)
                 setUseXNNPACK(false)
@@ -1246,7 +1298,7 @@ object OnDeviceNsfwClassifier {
             try {
                 Interpreter(modelBuffer, safeOptions)
             } catch (fallbackEx: Throwable) {
-                Log.e(TAG, "Fallback interpreter init failed: ${fallbackEx.message}")
+                reportModelDiagnostic(ModelDiagnostic.INTERPRETER_INIT_FAILED, error = fallbackEx)
                 return null
             }
         }
@@ -1349,17 +1401,22 @@ object OnDeviceNsfwClassifier {
             }
 
             // 2. Active memory pressure guard: if OS is critically low on RAM (<25MB), fall back to fast score
-            if (isDeviceUnderMemoryPressure(ctx) || isModelPermanentlyUnavailable) {
+            if (shouldUseModelFallback(ctx)) {
                 dHashCache.put(fast.dHash, fast.potatoScore)
                 return fast.potatoScore
             }
         } else {
-            if (isDeviceUnderMemoryPressure(ctx) || isModelPermanentlyUnavailable) {
+            if (shouldUseModelFallback(ctx)) {
                 return evaluateFastFallbackScore(drawable, ctx).first
             }
         }
 
-        val session = borrowSession(ctx) ?: return evaluateFastFallbackScore(drawable, ctx, fast).first
+        val waitStart = SystemClock.elapsedRealtime()
+        val session = borrowSession(ctx)
+        if (session == null) {
+            reportModelDiagnostic(ModelDiagnostic.SESSION_UNAVAILABLE, SystemClock.elapsedRealtime() - waitStart)
+            return evaluateFastFallbackScore(drawable, ctx, fast).first
+        }
         val score = try {
             session.execute(drawable, ctx)
         } finally {

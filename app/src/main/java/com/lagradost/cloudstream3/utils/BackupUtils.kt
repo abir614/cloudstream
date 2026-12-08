@@ -1,8 +1,11 @@
 package com.lagradost.cloudstream3.utils
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,18 +35,16 @@ import com.lagradost.cloudstream3.utils.DataStore.getSharedPrefs
 import com.lagradost.cloudstream3.utils.UIHelper.checkWrite
 import com.lagradost.cloudstream3.utils.UIHelper.requestRW
 import com.lagradost.cloudstream3.utils.downloader.VideoDownloadManager.setupStream
-import com.lagradost.cloudstream3.utils.downloader.DownloadObjects
 import com.lagradost.cloudstream3.utils.downloader.DownloadQueueManager.QUEUE_KEY
 import com.lagradost.cloudstream3.utils.downloader.VideoDownloadManager.KEY_DOWNLOAD_INFO
 import com.lagradost.cloudstream3.utils.downloader.VideoDownloadManager.KEY_RESUME_IN_QUEUE
 import com.lagradost.cloudstream3.utils.downloader.VideoDownloadManager.KEY_RESUME_PACKAGES
+import com.lagradost.safefile.MediaFile
 import com.lagradost.safefile.MediaFileContentType
 import com.lagradost.safefile.SafeFile
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import okhttp3.internal.closeQuietly
 import java.io.IOException
-import java.io.OutputStream
 import java.lang.System.currentTimeMillis
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -209,19 +210,16 @@ object BackupUtils {
 
     fun backup(context: Context?, passphrase: String? = null) = ioSafe {
         if (context == null) return@ioSafe
-        var fileStream: OutputStream? = null
-
         try {
-            if (!context.checkWrite()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !context.checkWrite()) {
                 showToast(R.string.backup_failed, Toast.LENGTH_LONG)
                 context.getActivity()?.requestRW()
                 return@ioSafe
             }
 
-            val date = SimpleDateFormat("yyyy_MM_dd_HH_mm", Locale.getDefault()).format(Date(currentTimeMillis()))
+            val date = SimpleDateFormat("yyyy_MM_dd_HH_mm_ss_SSS", Locale.ROOT).format(Date(currentTimeMillis()))
             val displayName = "CS3_Backup_${date}"
             val backupFile = getBackup(context)
-            val stream = setupBackupStream(context, displayName, ext = "csbackup")
 
             val jsonBytes = backupFile.toJson().toByteArray(Charsets.UTF_8)
             val gzipBos = java.io.ByteArrayOutputStream()
@@ -236,9 +234,7 @@ object BackupUtils {
                 compressedBytes
             }
 
-            fileStream = stream.openNew()
-            fileStream.write(finalBytes)
-            fileStream.flush()
+            writeBackup(context, displayName, finalBytes)
             showToast(R.string.backup_success, Toast.LENGTH_LONG)
         } catch (e: Exception) {
             logError(e)
@@ -250,21 +246,51 @@ object BackupUtils {
             } catch (e: Exception) {
                 logError(e)
             }
-        } finally {
-            fileStream?.closeQuietly()
         }
     }
 
-    @Throws(IOException::class)
-    private fun setupBackupStream(context: Context, name: String, ext: String = "csbackup"): DownloadObjects.StreamData {
-        return setupStream(
-            baseFile = getCurrentBackupDir(context).first ?: getDefaultBackupDir(context)
-            ?: throw IOException("Bad config"),
-            name,
-            folder = null,
-            extension = ext,
-            tryResume = false,
-        )
+    private fun writeBackup(context: Context, name: String, bytes: ByteArray) {
+        val (configuredDirectory, configuredPath) = getCurrentBackupDir(context)
+        val resolver = context.contentResolver
+        if (configuredPath.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.csbackup")
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("Could not create backup in Downloads")
+            try {
+                val output = resolver.openOutputStream(uri, "w")
+                    ?: throw IOException("Could not open backup in Downloads")
+                output.use { it.write(bytes) }
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                if (resolver.update(uri, values, null, null) != 1) {
+                    throw IOException("Could not publish backup in Downloads")
+                }
+            } catch (error: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw error
+            }
+            return
+        }
+
+        val directory = configuredDirectory?.takeIf { it.isDirectory() == true }
+            ?: throw IOException("Backup destination is unavailable or is not a directory. Select a backup folder in Settings.")
+        val stream = setupStream(directory, name, folder = null, extension = "csbackup", tryResume = false)
+        try {
+            val output = if (stream.file is MediaFile) {
+                resolver.openOutputStream(stream.file.uriOrThrow(), "wt")
+                    ?: throw IOException("Could not open backup in the selected folder")
+            } else {
+                stream.openNew()
+            }
+            output.use { it.write(bytes) }
+        } catch (error: Exception) {
+            runCatching { stream.delete() }
+            throw error
+        }
     }
 
     fun FragmentActivity.setUpBackup() {
