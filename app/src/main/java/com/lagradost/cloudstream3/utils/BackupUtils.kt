@@ -280,7 +280,7 @@ object BackupUtils {
             ?: throw IOException("Backup destination is unavailable or is not a directory. Select a backup folder in Settings.")
         val stream = setupStream(directory, name, folder = null, extension = "csbackup", tryResume = false)
         try {
-            val output = if (stream.file is MediaFile) {
+            val output = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && stream.file is MediaFile) {
                 resolver.openOutputStream(stream.file.uriOrThrow(), "wt")
                     ?: throw IOException("Could not open backup in the selected folder")
             } else {
