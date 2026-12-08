@@ -19,7 +19,7 @@ url = "2.5.9"
 
 # Serialization & Zero-copy parsing
 serde = { version = "1.0.217", features = ["derive"] }
-serde_json = "1.0.138"
+serde_json = "1.0.157"
 
 # Cryptography & Zero-Trust Identity Verification
 sha2 = "0.10.8"
