@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: "codeql"
+  group: "codeql-${{ github.ref }}"
   cancel-in-progress: true
 
 permissions:
