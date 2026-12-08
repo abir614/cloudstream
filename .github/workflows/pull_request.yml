@@ -37,6 +37,10 @@ jobs:
       with:
         targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android, i686-linux-android
 
+    - name: Test Rust core with WebAssembly support
+      working-directory: rust-core
+      run: cargo test --locked --features wasm-sandbox
+
     - name: Build Rust Native Core for ARM and x86 Architectures
       run: |
         export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
