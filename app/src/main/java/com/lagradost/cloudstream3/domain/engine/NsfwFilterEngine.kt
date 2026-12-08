@@ -914,10 +914,21 @@ object NsfwFilterEngine {
      */
     fun isNsfwProvider(api: MainAPI): Boolean {
         if (api.supportedTypes.contains(TvType.NSFW)) return true
-        if (isNsfwText(api.name, api.mainUrl, null, NsfwFilterLevel.LOW)) return true
+        val key = ProviderTextKey(api.name, api.mainUrl)
+        if (key.name.length > 512 || key.url.length > 2048) return classifyProviderText(key)
+        return providerTextVerdicts[key] ?: classifyProviderText(key).also {
+            providerTextVerdicts.put(key, it)
+        }
+    }
 
-        val nameSpaced = api.name.replace(CAMEL_CASE_REGEX, "$1 $2").lowercase()
-        val urlLower = api.mainUrl.lowercase()
+    private data class ProviderTextKey(val name: String, val url: String)
+    private val providerTextVerdicts = android.util.LruCache<ProviderTextKey, Boolean>(256)
+
+    private fun classifyProviderText(key: ProviderTextKey): Boolean {
+        if (isNsfwText(key.name, key.url, null, NsfwFilterLevel.LOW)) return true
+
+        val nameSpaced = key.name.replace(CAMEL_CASE_REGEX, "$1 $2").lowercase()
+        val urlLower = key.url.lowercase()
         val combinedTokens = (nameSpaced.split(DELIM_REGEX) + urlLower.split(DELIM_REGEX))
             .filter { it.isNotEmpty() }
             .toSet()

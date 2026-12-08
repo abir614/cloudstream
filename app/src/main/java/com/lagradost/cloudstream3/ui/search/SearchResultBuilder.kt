@@ -33,6 +33,7 @@ import com.lagradost.cloudstream3.domain.engine.NsfwFilterLevel
 import com.lagradost.cloudstream3.utils.AppContextUtils.isNsfwEnabled
 import com.lagradost.cloudstream3.utils.AppContextUtils.shouldCensorPosters
 import com.lagradost.cloudstream3.utils.SubtitleHelper
+import com.lagradost.cloudstream3.utils.DeviceProfile
 import com.lagradost.cloudstream3.utils.UIHelper.colorFromAttribute
 import com.lagradost.cloudstream3.utils.UIHelper.applyTvCardFocusHover
 import com.lagradost.cloudstream3.utils.UIHelper.resetTvCardHover
@@ -125,7 +126,6 @@ object SearchResultBuilder {
         textIsDub?.isVisible = false
         textIsSub?.isVisible = false
         textFlag?.isVisible = false
-        rating?.isVisible = false
         episodeText?.isVisible = false
 
         val showSub = cachedShowSub
@@ -141,8 +141,8 @@ object SearchResultBuilder {
             if (showRating) {
                 rating?.text = ratingText
             }
-        } else if (showRatingView) {
-            val ratingText = card.score?.toStringNull(0.1, 10, 1)
+        } else {
+            val ratingText = if (showRatingView) card.score?.toStringNull(0.1, 10, 1) else null
             val showRating = !ratingText.isNullOrBlank()
             rating?.isVisible = showRating
             if (showRating) {
@@ -182,6 +182,7 @@ object SearchResultBuilder {
         val filterLevel = NsfwFilterEngine.getFilterLevel(context)
         val isCardNsfw = NsfwFilterEngine.isNsfw(card, filterLevel)
         val isTv = isLayout(TV)
+        val isConstrainedTv = isTv && DeviceProfile.isUltraPotato(context)
 
         fun hideCardItem() {
             cardView.setImageDrawable(null)
@@ -239,7 +240,7 @@ object SearchResultBuilder {
         } else if (!card.posterUrl.isNullOrEmpty()) {
             val targetW = bg.layoutParams?.width?.takeIf { it > 0 } ?: HomeChildItemAdapter.minPosterSize
             val targetH = bg.layoutParams?.height?.takeIf { it > 0 } ?: HomeChildItemAdapter.maxPosterSize
-            val decodeScale = if (isTv && com.lagradost.cloudstream3.utils.DeviceProfile.isUltraPotato(context)) {
+            val decodeScale = if (isConstrainedTv) {
                 minOf(1f, 256f / maxOf(targetW, targetH))
             } else {
                 1f
@@ -333,7 +334,7 @@ object SearchResultBuilder {
         }
 
         itemView.setOnFocusChangeListener { view, b ->
-            if (isLayout(TV)) {
+            if (isTv && !isConstrainedTv) {
                 view.applyTvCardFocusHover(b)
             }
             focus(view, b)

@@ -675,9 +675,14 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             homeMasterRecycler.enableFocusDrawingOrder()
             context?.let { ctx ->
                 homeMasterRecycler.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(ctx))
-                (homeMasterRecycler.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.initialPrefetchItemCount =
-                    if (DeviceProfile.isLowEnd(ctx) || DeviceProfile.isUltraPotato(ctx)) 2 else 3
-                if (DeviceProfile.isLowEnd(ctx) || DeviceProfile.isUltraPotato(ctx)) {
+                val isUltraLowEnd = DeviceProfile.isUltraPotato(ctx)
+                val isLowEnd = isUltraLowEnd || DeviceProfile.isLowEnd(ctx)
+                (homeMasterRecycler.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.apply {
+                    // A speculative vertical row bind starts work for a nested poster list.
+                    isItemPrefetchEnabled = !isUltraLowEnd
+                    initialPrefetchItemCount = if (isLowEnd) 2 else 3
+                }
+                if (isLowEnd) {
                     homeMasterRecycler.itemAnimator = null
                 }
             }
