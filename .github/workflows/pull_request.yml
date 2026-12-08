@@ -8,7 +8,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    if: github.actor != 'dependabot[bot]'
     permissions:
       contents: read
     steps:
@@ -27,7 +26,6 @@ jobs:
       uses: gradle/actions/setup-gradle@v6
       with:
         cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-        cache-read-only: false
 
     - name: Ensure binary compatibility
       # This is to ensure that your code is backwards compatible.
@@ -39,13 +37,16 @@ jobs:
       with:
         targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android, i686-linux-android
 
+    - name: Test Rust core with WebAssembly support
+      working-directory: rust-core
+      run: cargo test --locked --features wasm-sandbox
+
     - name: Build Rust Native Core for ARM and x86 Architectures
       run: |
         export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
         cargo install cargo-ndk --locked
         cd rust-core
-        cargo update -p url -p rustix -p curve25519-dalek
-        cargo ndk -t armeabi-v7a -t arm64-v8a -t x86 -t x86_64 -o ../app/src/main/jniLibs build --release
+        cargo ndk --locked -t armeabi-v7a -t arm64-v8a -t x86 -t x86_64 -o ../app/src/main/jniLibs build --release
         find ../app/src/main/jniLibs -name "*.so" -exec "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded {} +
 
     - name: Run Gradle
