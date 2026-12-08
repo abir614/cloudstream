@@ -42,13 +42,15 @@ fun Slider(
         )
     },
 ) {
+    val floatRange = valueRange.first.toFloat()..valueRange.last.toFloat()
+    val state = remember(steps, floatRange) { SliderState(value.toFloat(), steps, floatRange) }
+    state.value = value.toFloat()
+
     Slider(
-        value = value.toFloat(),
+        state = state,
         onValueChange = { onValueChange(it.roundToInt()) },
         modifier = modifier,
         enabled = enabled,
-        valueRange = with(valueRange) { first.toFloat()..last.toFloat() },
-        steps = steps,
         onValueChangeFinished = onValueChangeFinished,
         colors = colors,
         interactionSource = interactionSource,
