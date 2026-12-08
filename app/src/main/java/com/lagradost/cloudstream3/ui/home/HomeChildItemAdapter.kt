@@ -6,6 +6,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.cardview.widget.CardView
 import androidx.core.view.isVisible
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
@@ -274,10 +275,16 @@ open class HomeChildItemAdapter(
             card?.elevation = 0f
             card?.preventCornerOverlap = false
         }
-        if (card != null && isUltraLowEnd && isLayout(TV)) {
-            // Avoid a rounded clipping operation on every textured card during a fling.
-            card.radius = 0f
-            card.clipToOutline = false
+        if (isUltraLowEnd && isLayout(TV)) {
+            // Expanded cards also have an outer CardView around the poster and title.
+            // Its outline clips the poster even after the inner clip is disabled.
+            val rootCard = binding.root as? CardView
+            rootCard?.radius = 0f
+            rootCard?.clipToOutline = false
+            if (card !== rootCard) {
+                card?.radius = 0f
+                card?.clipToOutline = false
+            }
         }
         return HomeScrollViewHolderState(binding)
     }
