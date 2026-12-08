@@ -135,10 +135,13 @@ open class ParentItemAdapter(
             if (currentAdapter == null) {
                 homeChildRecyclerview.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
                 homeChildRecyclerview.setHasFixedSize(true)
-                homeChildRecyclerview.setItemViewCacheSize(DeviceProfile.getItemViewCacheSize(ctx))
+                val isUltraLowEnd = DeviceProfile.isUltraPotato(ctx)
+                homeChildRecyclerview.setItemViewCacheSize(
+                    if (isUltraLowEnd) 2 else DeviceProfile.getItemViewCacheSize(ctx)
+                )
                 (homeChildRecyclerview.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)?.initialPrefetchItemCount =
-                    DeviceProfile.getInitialPrefetchItemCount(ctx)
-                if (DeviceProfile.isLowEnd(ctx) || isLayout(TV)) {
+                    if (isUltraLowEnd) 1 else DeviceProfile.getInitialPrefetchItemCount(ctx)
+                if (isUltraLowEnd || DeviceProfile.isLowEnd(ctx) || isLayout(TV)) {
                     homeChildRecyclerview.itemAnimator = null
                 }
                 homeChildRecyclerview.adapter = HomeChildItemAdapter(

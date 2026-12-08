@@ -15,6 +15,11 @@ concurrency:
 permissions:
   contents: write
 
+# Keep the public version at 465 for this patch. Gradle still derives the Android
+# versionCode from the commit count so a patched APK upgrades existing installs.
+env:
+  APP_VERSION_NAME: '465'
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -121,18 +126,11 @@ jobs:
         MAL_KEY: ${{ secrets.MAL_KEY }}
         ANILIST_KEY: ${{ secrets.ANILIST_KEY }}
 
-    - name: Compute Build Count
-      id: build_count
-      run: |
-        COUNT=$(git rev-list --count HEAD)
-        echo "count=${COUNT}" >> $GITHUB_OUTPUT
-
     - name: Tag Release Files with Version Tag
       env:
         ED25519_PRIVATE_KEY: ${{ secrets.ED25519_PRIVATE_KEY }}
       run: |
-        COUNT="${{ steps.build_count.outputs.count }}"
-        TAG="v${COUNT}"
+        TAG="v${APP_VERSION_NAME}"
         cd app/build/outputs/apk/prerelease/release/
         for apk in app-prerelease-*.apk; do
           if [ -f "$apk" ]; then
@@ -168,7 +166,7 @@ jobs:
               })
           manifest = {
               'tag_name': build_tag,
-              'name': f'Pre-release Build #${{ steps.build_count.outputs.count }}',
+              'name': f'Pre-release Build #${{ env.APP_VERSION_NAME }}',
               'body': f'Automated pre-release build for commit {commit_sha[:7]}',
               'target_commitish': commit_sha,
               'prerelease': True,
@@ -278,7 +276,7 @@ jobs:
           done
         }
 
-        TITLE="Pre-release Build #${{ steps.build_count.outputs.count }}"
+        TITLE="Pre-release Build #${{ env.APP_VERSION_NAME }}"
         REL_STATUS="000"
         for attempt in 1 2 3 4 5; do
           REL_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \

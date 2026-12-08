@@ -670,33 +670,33 @@ object NsfwFilterEngine {
     ): Boolean {
         val checkHardcoreOnly = isCleanTitleAllowed(title)
         val effectiveLevel = if (checkHardcoreOnly) NsfwFilterLevel.LOW else level
-        val hasAdultUrlOrTags = if (com.lagradost.cloudstream3.services.NativeCoreBridge.isNativeReady()) {
-            val lvlInt = when (effectiveLevel) {
+        val native = com.lagradost.cloudstream3.services.NativeCoreBridge
+        if (native.isNativeReady()) {
+            val nativeLevel = when (effectiveLevel) {
                 NsfwFilterLevel.LOW -> 0
                 NsfwFilterLevel.MODERATE -> 1
                 NsfwFilterLevel.EXTREME -> 2
             }
-            com.lagradost.cloudstream3.services.NativeCoreBridge.isNsfwText("", url, tags, lvlInt)
-        } else {
-            isTextNsfwSingle(url, effectiveLevel) || (tags != null && isTextNsfwSingle(tags, effectiveLevel))
+            // The native classifier checks URL and tags before the title.
+            return native.isNsfwText(if (checkHardcoreOnly) "" else title, url, tags, nativeLevel)
         }
-        if (hasAdultUrlOrTags) return true
-        if (checkHardcoreOnly) return false
 
-        if (com.lagradost.cloudstream3.services.NativeCoreBridge.isNativeReady()) {
-            val lvlInt = when (level) {
-                NsfwFilterLevel.LOW -> 0
-                NsfwFilterLevel.MODERATE -> 1
-                NsfwFilterLevel.EXTREME -> 2
-            }
-            return com.lagradost.cloudstream3.services.NativeCoreBridge.isNsfwText(title, url, tags, lvlInt)
-        }
-        return isTextNsfwSingle(title, level)
+        return isTextNsfwSingle(url, effectiveLevel) ||
+            (tags != null && isTextNsfwSingle(tags, effectiveLevel)) ||
+            (!checkHardcoreOnly && isTextNsfwSingle(title, level))
     }
+
+    private data class TextVerdictKey(val text: String, val level: NsfwFilterLevel)
+    private val textVerdicts = android.util.LruCache<TextVerdictKey, Boolean>(2048)
 
     private fun isTextNsfwSingle(text: String, level: NsfwFilterLevel): Boolean {
         if (text.isEmpty()) return false
+        if (text.length > 2048) return classifyText(text, level)
+        val key = TextVerdictKey(text, level)
+        return textVerdicts[key] ?: classifyText(text, level).also { textVerdicts.put(key, it) }
+    }
 
+    private fun classifyText(text: String, level: NsfwFilterLevel): Boolean {
         // 1. CJK stem checks
         // Hardcore CJK active in ALL levels (LOW, MODERATE, EXTREME)
         for (stem in CJK_HARDCORE) {
@@ -818,6 +818,15 @@ object NsfwFilterEngine {
         return isNsfwProvider(provider)
     }
 
+    private data class CardTextKey(
+        val title: String,
+        val url: String,
+        val poster: String?,
+        val level: NsfwFilterLevel,
+    )
+
+    private val cardTextVerdicts = android.util.LruCache<CardTextKey, Boolean>(1024)
+
     fun isNsfw(item: SearchResponse, level: NsfwFilterLevel = getFilterLevel()): Boolean {
         if (item.type == TvType.NSFW) return true
         if (hasInvalidExtremePoster(item.posterUrl, level)) return true
@@ -828,16 +837,16 @@ object NsfwFilterEngine {
             if (OnDeviceNsfwClassifier.isCachedNsfw(url, null, level)) return true
         }
 
-        // URL/poster adult markers must never be bypassed by clean-title allowlist
-        if (isTextNsfwSingle(item.url, level) ||
-            (!item.posterUrl.isNullOrBlank() && isTextNsfwSingle(item.posterUrl!!, level))
-        ) {
-            return true
-        }
-        if (isCleanTitleAllowed(item.name)) return false
+        val key = CardTextKey(item.name, item.url, item.posterUrl, level)
+        val cacheable = key.title.length <= 512 && key.url.length <= 2048 &&
+            (key.poster?.length ?: 0) <= 2048
+        if (cacheable) cardTextVerdicts[key]?.let { return it }
 
-        // Multi-vector text check on title across all levels
-        return isNsfwText(item.name, item.url, item.posterUrl, level)
+        val result = isTextNsfwSingle(key.url, level) ||
+            (!key.poster.isNullOrBlank() && isTextNsfwSingle(key.poster, level)) ||
+            (!isCleanTitleAllowed(key.title) && isNsfwText(key.title, key.url, key.poster, level))
+        if (cacheable) cardTextVerdicts.put(key, result)
+        return result
     }
 
     /**

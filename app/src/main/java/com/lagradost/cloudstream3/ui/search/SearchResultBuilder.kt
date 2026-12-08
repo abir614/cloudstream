@@ -239,8 +239,16 @@ object SearchResultBuilder {
         } else if (!card.posterUrl.isNullOrEmpty()) {
             val targetW = bg.layoutParams?.width?.takeIf { it > 0 } ?: HomeChildItemAdapter.minPosterSize
             val targetH = bg.layoutParams?.height?.takeIf { it > 0 } ?: HomeChildItemAdapter.maxPosterSize
+            val decodeScale = if (isTv && com.lagradost.cloudstream3.utils.DeviceProfile.isUltraPotato(context)) {
+                minOf(1f, 256f / maxOf(targetW, targetH))
+            } else {
+                1f
+            }
             cardView.loadImage(card.posterUrl, card.posterHeaders) {
-                size(targetW, targetH)
+                size(
+                    (targetW * decodeScale).toInt().coerceAtLeast(1),
+                    (targetH * decodeScale).toInt().coerceAtLeast(1),
+                )
                 placeholder { getImageFromDrawable(itemView.context, R.drawable.default_cover) }
                 error { getImageFromDrawable(itemView.context, R.drawable.default_cover) }
             }
