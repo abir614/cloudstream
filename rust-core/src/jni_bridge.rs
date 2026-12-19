@@ -25,7 +25,7 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
         if url_input.is_null() {
             return false;
         }
-        let url_str: String = match env.get_string(&url_input) {
+        let url_str: String = match url_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return false,
         };
@@ -100,32 +100,32 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
     repo_header_hex_input: JString,
 ) -> jstring {
     with_jni_env!(env, env, {
-        let apk_path: String = match env.get_string(&apk_path_input) {
+        let apk_path: String = match apk_path_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return std::ptr::null_mut(),
         };
-        let session_nonce: String = match env.get_string(&session_nonce_input) {
+        let session_nonce: String = match session_nonce_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return std::ptr::null_mut(),
         };
-        let expected_pkg: String = match env.get_string(&expected_pkg_input) {
+        let expected_pkg: String = match expected_pkg_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return std::ptr::null_mut(),
         };
-        let actual_pkg: String = match env.get_string(&actual_pkg_input) {
+        let actual_pkg: String = match actual_pkg_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return std::ptr::null_mut(),
         };
-        let expected_cert: String = match env.get_string(&expected_cert_input) {
+        let expected_cert: String = match expected_cert_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return std::ptr::null_mut(),
         };
-        let actual_cert: String = match env.get_string(&actual_cert_input) {
+        let actual_cert: String = match actual_cert_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return std::ptr::null_mut(),
         };
         let repo_header_hex: Option<String> = if !repo_header_hex_input.is_null() {
-            match env.get_string(&repo_header_hex_input) {
+            match repo_header_hex_input.mutf8_chars(env) {
                 Ok(s) => {
                     let str_val: String = s.into();
                     if str_val.trim().is_empty() {
@@ -188,23 +188,23 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
     version_code: jni::sys::jlong,
 ) -> jboolean {
     with_jni_env!(env, env, {
-        let session_nonce: String = match env.get_string(&session_nonce_input) {
+        let session_nonce: String = match session_nonce_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return false,
         };
-        let token: String = match env.get_string(&token_input) {
+        let token: String = match token_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return false,
         };
-        let file_hash: String = match env.get_string(&file_hash_input) {
+        let file_hash: String = match file_hash_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return false,
         };
-        let pkg_name: String = match env.get_string(&pkg_name_input) {
+        let pkg_name: String = match pkg_name_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return false,
         };
-        let cert_fingerprint: String = match env.get_string(&cert_fingerprint_input) {
+        let cert_fingerprint: String = match cert_fingerprint_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return false,
         };
@@ -340,15 +340,15 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
         {
             return false;
         }
-        let manifest: String = match env.get_string(&manifest_input) {
+        let manifest: String = match manifest_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return false,
         };
-        let signature_hex: String = match env.get_string(&signature_hex_input) {
+        let signature_hex: String = match signature_hex_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return false,
         };
-        let public_key_hex: String = match env.get_string(&public_key_hex_input) {
+        let public_key_hex: String = match public_key_hex_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return false,
         };
@@ -384,7 +384,7 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
             Ok(b) => b,
             Err(_) => return std::ptr::null_mut(),
         };
-        let passphrase: String = match env.get_string(&passphrase_input) {
+        let passphrase: String = match passphrase_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return std::ptr::null_mut(),
         };
@@ -419,7 +419,7 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
             Ok(b) => b,
             Err(_) => return std::ptr::null_mut(),
         };
-        let passphrase: String = match env.get_string(&passphrase_input) {
+        let passphrase: String = match passphrase_input.mutf8_chars(env) {
             Ok(s) => s.into(),
             Err(_) => return std::ptr::null_mut(),
         };
@@ -477,7 +477,7 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
 ) -> jboolean {
     with_jni_env!(env, env, {
         let title: String = if !title_input.is_null() {
-            match env.get_string(&title_input) {
+            match title_input.mutf8_chars(env) {
                 Ok(s) => s.into(),
                 Err(_) => String::new(),
             }
@@ -485,7 +485,7 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
             String::new()
         };
         let url: String = if !url_input.is_null() {
-            match env.get_string(&url_input) {
+            match url_input.mutf8_chars(env) {
                 Ok(s) => s.into(),
                 Err(_) => String::new(),
             }
@@ -493,7 +493,7 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
             String::new()
         };
         let tags: Option<String> = if !tags_input.is_null() {
-            match env.get_string(&tags_input) {
+            match tags_input.mutf8_chars(env) {
                 Ok(s) => Some(s.into()),
                 Err(_) => None,
             }
@@ -645,12 +645,12 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
 ) -> jstring {
     with_jni_env!(env, env, {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let content_str: String = match env.get_string(&content) {
+            let content_str: String = match content.mutf8_chars(env) {
                 Ok(s) => s.into(),
                 Err(_) => return std::ptr::null_mut(),
             };
             let base_url_str: Option<String> = if !base_url.is_null() {
-                env.get_string(&base_url).ok().map(|s| s.into())
+                base_url.mutf8_chars(env).ok().map(|s| s.into())
             } else {
                 None
             };
@@ -682,11 +682,11 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
 ) -> jint {
     with_jni_env!(env, env, {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let str1: String = match env.get_string(&s1) {
+            let str1: String = match s1.mutf8_chars(env) {
                 Ok(s) => s.into(),
                 Err(_) => return -1,
             };
-            let str2: String = match env.get_string(&s2) {
+            let str2: String = match s2.mutf8_chars(env) {
                 Ok(s) => s.into(),
                 Err(_) => return -1,
             };
@@ -705,7 +705,7 @@ pub extern "system" fn Java_com_lagradost_cloudstream3_services_NativeCoreBridge
 ) -> jstring {
     with_jni_env!(env, env, {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let script_str: String = match env.get_string(&script) {
+            let script_str: String = match script.mutf8_chars(env) {
                 Ok(s) => s.into(),
                 Err(_) => return std::ptr::null_mut(),
             };
